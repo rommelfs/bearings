@@ -445,6 +445,12 @@ Implemented [#58](https://github.com/rommelfs/bearings/issues/58): the [MISP cac
 
 Implemented [optional personal customer MISP connections](user-guide/personal-misp.md). Universal CIRCL rights remain internal investigation rights and cannot stand in for customers. Customers supply their own key against an approved fixed endpoint; setup pins its native user, encrypts the key, and refreshes a separate owner/company cache. No staff-key fallback, manual reader grant, same-company inheritance or platform raw-event bypass. Current membership, endpoint approval and bounded freshness apply. CIRCL investigation and company-safe outreach stay separate; no new MISP account is mandatory for the core product. Real private-service distribution/version validation and large-corpus replication remain open.
 
+The [refresh worker](integrations/misp.md) now scales down oversized pages
+or slow pages and resumes bounded snapshots across worker turns. It verifies the visible
+event manifest before publishing a resumed scan; larger total corpora remain
+outside this pilot. Personal sources configure an event-modification window and
+report the actual coverage when capacity forces a shorter scan.
+
 
 ## Company membership and consolidation
 

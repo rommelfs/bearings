@@ -6,6 +6,7 @@ from django.utils.html import format_html
 from .access import audit
 from .models import (
     MISPInstance,
+    MISPRefresh,
     MISPServer,
     RTInstance,
     CompanyInstance,
@@ -413,13 +414,23 @@ class MISPAdmin(PlatformAdmin):
                     "misp_user_id",
                     "organization",
                     "server",
+                    "lookback_days",
                 }:
                     import uuid
 
                     current.generation, current.syncing_until = uuid.uuid4(), None
                     current.last_success, current.last_attempt = None, None
+                    current.cache_window_start = None
                     current.error = "Awaiting a complete refresh after source policy change"
-                    fields += ["generation", "syncing_until", "last_success", "last_attempt", "error"]
+                    fields += [
+                        "generation",
+                        "syncing_until",
+                        "last_success",
+                        "last_attempt",
+                        "cache_window_start",
+                        "error",
+                    ]
+                    MISPRefresh.objects.filter(source=current).delete()
                     current.events.update(review_digest="")
                 current.save(update_fields=fields)
             else:

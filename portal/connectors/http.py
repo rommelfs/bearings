@@ -19,6 +19,14 @@ class ResponseTooLarge(ConnectorError):
     """A bounded response was rejected, without exposing its body or destination."""
 
 
+class ResponseDeadlineExceeded(ConnectorError):
+    """A request passed the caller’s overall response deadline."""
+
+
+class UpstreamReadTimeout(ConnectorError):
+    """The upstream did not deliver response headers or body in time."""
+
+
 class UpstreamHTTPError(ConnectorError):
     def __init__(self, status_code):
         self.status_code = status_code
@@ -82,7 +90,7 @@ def request_json(method, url, *, allow_list=False, deadline=None, **kwargs):
                 chunks, size = [], 0
                 for chunk in response.iter_bytes():
                     if deadline is not None and time.monotonic() > deadline:
-                        raise ConnectorError("Connector response time budget exceeded")
+                        raise ResponseDeadlineExceeded("Connector response time budget exceeded")
                     size += len(chunk)
                     if size > 2_000_000:
                         raise ResponseTooLarge("Upstream response exceeds 2 MB limit")
@@ -92,7 +100,10 @@ def request_json(method, url, *, allow_list=False, deadline=None, **kwargs):
                     raise ConnectorError("Expected an upstream JSON object")
                 return data
     except (httpx.HTTPError, ValueError, RecursionError) as exc:
-        error = ConnectorError("Connector transport or JSON failure; retry after checking service health")
+        if isinstance(exc, httpx.ReadTimeout):
+            error = UpstreamReadTimeout("Upstream response read timed out")
+        else:
+            error = ConnectorError("Connector transport or JSON failure; retry after checking service health")
         # Fixed categories only: never expose a URL, token, body or exception message.
         error.reason_code = (
             "timeout"
