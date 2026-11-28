@@ -23,9 +23,22 @@ COMPACT_SCOPES = {"system-packages", MACOS_SCOPE}
 COMPLETE_SCOPES = COMPACT_SCOPES | {"windows-machine"}
 MACOS_ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
 MACOS_COMPONENT = re.compile(
-    rf"mac-app:(?:os|receipt:{MACOS_ID}|bundle:{MACOS_ID}:[0-9a-f]{{64}}|"
+    rf"mac-app:(?:os|(?:unidentified|directory):[0-9a-f]{{64}}|receipt:{MACOS_ID}|bundle:{MACOS_ID}:[0-9a-f]{{64}}|"
     rf"brew:[a-z0-9][a-z0-9+._@-]{{0,127}}:[0-9a-f]{{64}})"
 )
+MACOS_UNRESOLVED = {
+    "unidentified": "App metadata read; bundle identity needs review",
+    "directory": "App directory observed; bundle metadata unavailable",
+}
+
+
+def macos_bundle_location(key):
+    parts = key.split(":")
+    if len(parts) >= 3 and parts[0] == MACOS_MANAGER and parts[1] in {"bundle", *MACOS_UNRESOLVED}:
+        return parts[-1]
+    return None
+
+
 INVENTORY_CHECK = "bearings.agent.inventory-check.v1"
 INVENTORY_GAPS = {"packages", "network", "applications"}
 MACOS_INVENTORY_GAPS = {
@@ -371,6 +384,7 @@ def report_data(data):
         raise ValueError("Use 1–5000 package observations")
     keys = set()
     managers = set()
+    mac_locations = set()
     for c in components:
         if not isinstance(c, dict):
             raise ValueError("Invalid component")
@@ -389,6 +403,13 @@ def report_data(data):
                 text(c["version"], 120)
             if c["manager"] != MACOS_MANAGER or c["architecture"] != "all" or c["key"] in keys:
                 raise ValueError("Invalid or duplicate macOS installation")
+            location = macos_bundle_location(c["key"])
+            if location is not None:
+                if location in mac_locations:
+                    raise ValueError("Duplicate macOS app location")
+                mac_locations.add(location)
+            if c["key"].startswith("mac-app:directory:") and c["version"]:
+                raise ValueError("An app directory without metadata cannot declare a version")
             keys.add(c["key"])
             managers.add(c["manager"])
             continue

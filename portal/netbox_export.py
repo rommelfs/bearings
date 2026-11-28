@@ -64,6 +64,7 @@ def owned(row, identity):
 def snapshot(device):
     components = list(
         device.components.filter(missing_since__isnull=True)
+        .exclude(package_identity__has_key="review")
         .order_by("key")
         .values(
             "key",

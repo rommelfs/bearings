@@ -191,11 +191,18 @@ func flush(s *store) error {
 		var headers http.Header
 		response, status, err := sendWithHeaders(client, s.config.URL, reportPath, "device:"+s.config.DeviceID, s.key, raw, "", &headers)
 		supportsChecks := headers.Get("Bearings-Inventory-Check") == "1"
-		supportsMacCoverage := runtime.GOOS == "darwin" && headers.Get("Bearings-MacOS-Coverage") == "1"
+		macCoverage := 0
+		if runtime.GOOS == "darwin" && headers.Get("Bearings-MacOS-Coverage") == "1" {
+			macCoverage = 1
+			if headers.Get("Bearings-MacOS-App-Observations") == "1" {
+				macCoverage = 2
+			}
+		}
 		if err != nil {
 			// A legacy receiver cannot admit the new format. Only automatic observations use it.
 			if status == http.StatusForbidden &&
-				((!supportsChecks && (pending.Check || pending.Extended)) || (!supportsMacCoverage && pending.MacCoverage)) {
+				((!supportsChecks && (pending.Check || pending.Extended)) ||
+					(macCoverage == 0 && pending.MacCoverage) || (macCoverage < 2 && pending.MacUnresolved)) {
 				if err = s.writeInventoryBaseline(inventoryBaseline{}); err != nil {
 					return err
 				}
@@ -217,7 +224,7 @@ func flush(s *store) error {
 			return errors.New("inconsistent server receipt")
 		}
 		nextBaseline := pending.baselineAfterReceipt(baseline, supportsChecks, ack)
-		nextBaseline.MacCoverage = supportsMacCoverage
+		nextBaseline.MacCoverage = macCoverage
 		if nextBaseline != baseline {
 			if err = s.writeInventoryBaseline(nextBaseline); err != nil {
 				return err

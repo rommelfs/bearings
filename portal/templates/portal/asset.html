@@ -14,7 +14,8 @@
     <article><div class="technical-status-heading"><h3>Client reports</h3>{% include 'portal/_sync_status_icon.html' with status=sync_status.client only %}</div>{% if agent_device.inventory_capture_at %}
         <p class="muted">Last successful check is {{ agent_device.inventory_success_at|date:"Y-m-d H:i T"|default:"not recorded" }}.<br>Last inventory change is {{ agent_device.inventory_changed_at|date:"Y-m-d H:i T"|default:"not recorded" }}.</p>
         {% if agent_device.inventory_capture_gaps %}<p>Check at {{ agent_device.inventory_capture_at|date:"Y-m-d H:i T" }} incomplete ({{ agent_device.inventory_gap_labels|join:", " }}).</p>{% endif %}
-        {% elif agent_device.last_observed_at %}<p class="muted">Last processed observation {{ agent_device.last_observed_at|date:"Y-m-d H:i T" }}</p>{% endif %}</article>
+        {% elif agent_device.last_observed_at %}<p class="muted">Last processed observation {{ agent_device.last_observed_at|date:"Y-m-d H:i T" }}</p>{% endif %}
+        {% if sync_status.client.unresolved %}<p>{{ sync_status.client.unresolved }} macOS app observation{{ sync_status.client.unresolved|pluralize }} need{{ sync_status.client.unresolved|pluralize:"s," }} review. <a href="{% url 'agent-center' org.slug %}?device={{ agent_device.pk }}">View client observations</a></p>{% endif %}</article>
     <article><div class="technical-status-heading"><h3>NetBox host</h3>{% include 'portal/_sync_status_icon.html' with status=sync_status.host only %}</div></article>
     <article><div class="technical-status-heading"><h3>NetBox inventory export</h3>{% include 'portal/_sync_status_icon.html' with status=sync_status.export only %}</div>{% if agent_device.netbox_export_pending and agent_device.netbox_export_error %}<p class="muted">Next retry: {{ agent_device.netbox_export_after|date:"Y-m-d H:i T" }}</p>{% endif %}</article>
   </div>

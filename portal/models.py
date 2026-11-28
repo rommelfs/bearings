@@ -2368,6 +2368,8 @@ class AgentComponent(models.Model):
     def stale(self):
         from datetime import timedelta
 
+        if self.package_identity.get("identity_unverified"):
+            return True
         cutoff = timezone.now() - timedelta(hours=12)
         if self.observed_at >= cutoff:
             return False

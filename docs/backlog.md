@@ -12,7 +12,9 @@ Linux and Windows release pointers during that operation.
 Partial macOS reports identify the incomplete source. The client provides a
 local coverage summary with affected paths and reasons. The collector supports
 flat and wrapped app bundles and keeps unambiguous metadata when optional
-property list fields conflict. Older reporters
+property list fields conflict. Missing identifiers and app directories without
+metadata appear as review observations, preserving earlier installations
+without refreshing their versions. Older reporters
 retain their generic status.
 
 ## macOS publication without Apple signing

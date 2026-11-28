@@ -17,6 +17,8 @@ from .agent_protocol import (
     COMPLETE_SCOPES,
     MACOS_MANAGER,
     MACOS_SCOPE,
+    MACOS_UNRESOLVED,
+    macos_bundle_location,
     INVENTORY_CHECK,
     decode,
     identifier,
@@ -516,6 +518,8 @@ def process_one(device_id, report_id):
             installation_updates = []
             watched_products = set()
             seen = set()
+            mac_locations = set()
+            unresolved_locations = set()
             for value in [*data["components"], *data.get("applications", [])]:
                 c = previous.get(value["key"])
                 if c is None:
@@ -573,12 +577,29 @@ def process_one(device_id, report_id):
                 c.missing_since = None
                 c.last_report = row
                 seen.add(c.key)
+                if c.manager == MACOS_MANAGER and (location := macos_bundle_location(c.key)) is not None:
+                    mac_locations.add(location)
+                    if c.key.split(":")[1] in MACOS_UNRESOLVED:
+                        unresolved_locations.add(location)
                 if c.installation_id and _version_changed(c, c.installation):
                     # The report schema already validates the sole owned field (version).
                     # Ownership is checked above; no per-row FK lookup or watch update is needed.
                     c.installation.version = c.version
                     installation_updates.append(c.installation)
                     watched_products.add(c.installation.product_id)
+            uncertain = [
+                c
+                for c in previous.values()
+                if c.key.startswith("mac-app:bundle:")
+                and macos_bundle_location(c.key) in unresolved_locations
+                and c.key not in seen
+            ]
+            for c in uncertain:
+                c.package_identity = {**c.package_identity, "identity_unverified": True}
+                updates.append(c)
+                if c.installation_id:
+                    watched_products.add(c.installation.product_id)
+            uncertain_ids = {c.pk for c in uncertain}
             AgentComponent.objects.bulk_create(creates, batch_size=250)
             AgentComponent.objects.bulk_update(
                 updates,
@@ -601,6 +622,19 @@ def process_one(device_id, report_id):
             Installation.objects.bulk_update(installation_updates, ["version"], batch_size=250)
             if watched_products:
                 ProductWatch.objects.filter(product_id__in=watched_products).update(requested=True)
+            replaced_unresolved = {
+                c.pk
+                for c in previous.values()
+                if c.manager == MACOS_MANAGER
+                and c.key.split(":")[1] in MACOS_UNRESOLVED
+                and macos_bundle_location(c.key) in mac_locations
+                and c.key not in seen
+                and c.missing_since is None
+            }
+            if replaced_unresolved:
+                AgentComponent.objects.filter(pk__in=replaced_unresolved).update(
+                    missing_since=row.observed_at
+                )
             if data["complete"]:
                 manager = data["components"][0]["manager"]
                 missing = [
@@ -608,6 +642,8 @@ def process_one(device_id, report_id):
                     for c in previous.values()
                     if c.manager == manager
                     and c.key not in seen
+                    and c.pk not in uncertain_ids
+                    and c.pk not in replaced_unresolved
                     and package_scope(c.name, data["scope"])
                     and c.missing_since is None
                 ]
@@ -755,6 +791,8 @@ def bind(actor, org, component_id, installation_id=None, create=False):
         raise ValidationError("A fresh, present observation is required")
     if component.installation_id:
         raise ValidationError("Already bound; detach explicitly before changing ownership")
+    if component.manager == MACOS_MANAGER and component.key.split(":")[1] in MACOS_UNRESOLVED:
+        raise ValidationError("Resolve the app's bundle identity before assigning version ownership")
     if create:
         if component.manager == "manifest":
             from .manifest_inventory import product_identifier

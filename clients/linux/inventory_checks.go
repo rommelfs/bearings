@@ -28,7 +28,7 @@ type inventoryCheck struct {
 }
 
 type inventoryBaseline struct {
-	MacCoverage bool   `json:"-"`
+	MacCoverage int    `json:"-"`
 	Supported   bool   `json:"supported"`
 	ReportID    string `json:"report_id"`
 	Fingerprint string `json:"fingerprint"`
@@ -50,7 +50,12 @@ func (s *store) readInventoryBaseline() (inventoryBaseline, error) {
 		if err != nil && !os.IsNotExist(err) {
 			return baseline, err
 		}
-		baseline.MacCoverage = string(raw) == "1"
+		switch string(raw) {
+		case "1":
+			baseline.MacCoverage = 1
+		case "2":
+			baseline.MacCoverage = 2
+		}
 	}
 	return baseline, nil
 }
@@ -63,8 +68,8 @@ func (s *store) writeInventoryBaseline(baseline inventoryBaseline) error {
 	if runtime.GOOS == "darwin" {
 		// Keep the negotiated capability separate so older binaries can still read the baseline.
 		path := filepath.Join(s.dir, "macos-coverage")
-		if baseline.MacCoverage {
-			if err := writePrivate(path, []byte("1")); err != nil {
+		if baseline.MacCoverage > 0 {
+			if err := writePrivate(path, []byte{byte('0' + baseline.MacCoverage)}); err != nil {
 				return err
 			}
 		} else if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -83,7 +88,22 @@ func (r report) inventoryFingerprint() (string, error) {
 }
 
 func (r *report) applyCoverageCapabilities(baseline inventoryBaseline) {
-	if r.Scope == macScope && !r.Complete && !baseline.MacCoverage {
+	if r.Scope != macScope {
+		return
+	}
+	if baseline.MacCoverage < 2 {
+		before := len(r.Components)
+		r.Components = slices.DeleteFunc(r.Components, func(c component) bool {
+			return unresolvedMacBundle(c.Key)
+		})
+		if len(r.Components) != before {
+			r.Complete = false
+			if r.Gaps != nil && !slices.Contains(*r.Gaps, "macos-applications") {
+				*r.Gaps = append(*r.Gaps, "macos-applications")
+			}
+		}
+	}
+	if !r.Complete && baseline.MacCoverage == 0 {
 		r.Gaps = nil
 	}
 }
@@ -100,7 +120,7 @@ func (s *store) enqueueInventoryCapture(r *report, captureErr error) error {
 		if captureErr != nil {
 			return captureErr
 		}
-		if r.Scope != macScope || !baseline.MacCoverage {
+		if r.Scope != macScope || baseline.MacCoverage == 0 {
 			r.Gaps = nil
 		}
 		return s.enqueue(r)
@@ -127,12 +147,13 @@ func (s *store) enqueueInventoryCapture(r *report, captureErr error) error {
 }
 
 type pendingObservation struct {
-	ReportID    string
-	Sequence    int64
-	Check       bool
-	Extended    bool
-	MacCoverage bool
-	Fingerprint string
+	ReportID      string
+	Sequence      int64
+	Check         bool
+	Extended      bool
+	MacCoverage   bool
+	MacUnresolved bool
+	Fingerprint   string
 }
 
 func readPendingObservation(raw []byte) (pendingObservation, error) {
@@ -152,7 +173,13 @@ func readPendingObservation(raw []byte) (pendingObservation, error) {
 		if err := decode(raw, &r); err != nil {
 			return pendingObservation{}, err
 		}
-		item := pendingObservation{ReportID: r.ReportID, Sequence: r.Sequence, Extended: r.Gaps != nil, MacCoverage: r.Scope == macScope && !r.Complete && r.Gaps != nil}
+		item := pendingObservation{
+			ReportID: r.ReportID, Sequence: r.Sequence, Extended: r.Gaps != nil,
+			MacCoverage: r.Scope == macScope && !r.Complete && r.Gaps != nil,
+			MacUnresolved: r.Scope == macScope && slices.ContainsFunc(r.Components, func(c component) bool {
+				return unresolvedMacBundle(c.Key)
+			}),
+		}
 		if item.Extended && r.Complete && (r.Scope == "system-packages" || r.Scope == "macos-machine") {
 			var err error
 			item.Fingerprint, err = r.inventoryFingerprint()

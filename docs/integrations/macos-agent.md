@@ -164,7 +164,12 @@ installed applications, system applications, installer receipts or Homebrew
 sources. macOS app bundles can carry a flat property list or the plist of a
 wrapped mobile app. The client accepts links within the app bundle. Repeated
 plist values are accepted when they agree. Conflicting fields remain unknown,
-and missing or conflicting bundle identities still appear as coverage gaps.
+and missing or conflicting bundle identities appear as observations for review.
+A directory without a bundle plist is recorded separately. Neither observation
+type creates an installation, enters the NetBox software export, or refreshes
+an earlier verified version.
+Earlier versions stay visible as stale when the same location can no longer be
+identified. Unreadable or malformed metadata remains a coverage gap.
 The local summary lists the first 50 affected paths and errors
 without transmitting them or accessing credentials:
 

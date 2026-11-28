@@ -2,6 +2,8 @@
 
 from django.utils import timezone
 
+from .agent_freshness import recent_component
+
 
 def synchronization_status(asset, device):
     source = asset.source
@@ -76,6 +78,10 @@ def synchronization_status(asset, device):
                 "detail": "Software observations are available. CVE matching coverage is shown with the software.",
                 "tone": "good",
             }
+    if active and device.os.get("id") == "macos":
+        client["unresolved"] = device.components.filter(
+            recent_component(), missing_since__isnull=True, package_identity__has_key="review"
+        ).count()
     export = {
         "label": "Not configured",
         "detail": "A writable NetBox connection and an explicit export policy are required.",

@@ -3119,3 +3119,9 @@ The UTF-16 property list test requires a native Mac with Apple plutil.
 Publication can target macOS while preserving existing Linux and Windows
 download pointers. Coverage fixtures include flat and wrapped app property
 lists, contained and escaping links, and duplicate or conflicting metadata.
+
+Unresolved macOS app fixtures distinguish enumerated directories and readable
+metadata without an identity from malformed app metadata. Server tests verify
+that a completed scan can carry unresolved records and preserve an earlier
+installation as stale, with no automatic product assignment. Older receivers
+receive the compatible partial report while those records are omitted.

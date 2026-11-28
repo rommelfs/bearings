@@ -64,7 +64,11 @@ func TestMacCoverageIdentifiesSourcesAndAcceptsMissingHomebrew(t *testing.T) {
 	if gaps := macInventoryGaps(seen, apps, systemApps, receipts, []string{missingCellar}, nil); len(gaps) != 0 {
 		t.Fatalf("optional Homebrew is not a gap: %v", gaps)
 	}
-	if err := os.Mkdir(filepath.Join(apps, "Broken.app"), 0700); err != nil {
+	broken := filepath.Join(apps, "Broken.app", "Contents")
+	if err := os.MkdirAll(broken, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, "Info.plist"), []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(receipts, "com.example.pkg.plist"), []byte("invalid"), 0600); err != nil {
@@ -82,7 +86,7 @@ func TestMacCoverageIdentifiesSourcesAndAcceptsMissingHomebrew(t *testing.T) {
 		t.Fatalf("wrong macOS coverage detail: %v", gaps)
 	}
 	capture := report{Scope: macScope, Gaps: &gaps}
-	capture.applyCoverageCapabilities(inventoryBaseline{MacCoverage: true})
+	capture.applyCoverageCapabilities(inventoryBaseline{MacCoverage: 2})
 	if capture.Gaps == nil {
 		t.Fatal("capable receiver lost the source details")
 	}
@@ -154,5 +158,48 @@ func TestMacPlistRetainsUnambiguousFieldsAfterDuplicates(t *testing.T) {
 	</dict></plist>`))
 	if err != nil || info["CFBundleIdentifier"] != "" {
 		t.Fatalf("selected a conflicting bundle identity: %v %v", info, err)
+	}
+}
+
+func TestMacUnresolvedBundlesDoNotMaskReadFailures(t *testing.T) {
+	apps := t.TempDir()
+	contents := filepath.Join(apps, "Unidentified.app", "Contents")
+	if err := os.MkdirAll(contents, 0700); err != nil {
+		t.Fatal(err)
+	}
+	plist := `<plist><dict><key>CFBundleName</key><string>Observed name</string><key>CFBundleVersion</key><string>5.4</string></dict></plist>`
+	if err := os.WriteFile(filepath.Join(contents, "Info.plist"), []byte(plist), 0600); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(apps, "Leftover.app")
+	if err := os.Mkdir(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]component{}
+	notes := 0
+	complete, err := scanMacRoot(apps, false, seen, func(_ string, _ error, note bool) {
+		if note {
+			notes++
+		}
+	})
+	if err != nil || !complete || notes != 2 || len(seen) != 2 {
+		t.Fatalf("enumerated apps should preserve two notes without a read failure: %t %v %d", complete, err, notes)
+	}
+	unknown := seen["unidentified:"+digest([]byte(filepath.Join(apps, "Unidentified.app")))]
+	leftover := seen["directory:"+digest([]byte(directory))]
+	if unknown.Name != "Observed name" || unknown.Version != "5.4" || leftover.Version != "" {
+		t.Fatalf("wrong metadata for unresolved apps: %+v, %+v", unknown, leftover)
+	}
+	for version := 0; version <= 2; version++ {
+		gaps := []string{}
+		snapshot := report{Scope: macScope, Complete: true, Gaps: &gaps, Components: []component{unknown, leftover}}
+		snapshot.applyCoverageCapabilities(inventoryBaseline{MacCoverage: version})
+		if version == 2 {
+			if !snapshot.Complete || len(snapshot.Components) != 2 {
+				t.Fatalf("current publisher lost unresolved observations: %+v", snapshot)
+			}
+		} else if snapshot.Complete || len(snapshot.Components) != 0 || (version == 0) != (snapshot.Gaps == nil) {
+			t.Fatalf("downgrade falsely reported complete coverage: %+v", snapshot)
+		}
 	}
 }

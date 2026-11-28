@@ -4,7 +4,7 @@ import re
 import json
 from urllib.parse import quote, urlencode
 from .agent_freshness import recent_component
-from .agent_protocol import MACOS_MANAGER
+from .agent_protocol import MACOS_MANAGER, MACOS_UNRESOLVED
 from .models import AgentComponent, AgentReport, Installation, Product
 from .access import audit
 
@@ -30,6 +30,8 @@ def identity(component, os):
         }
     if manager == MACOS_MANAGER and os.get("id") == "macos":
         _, kind, *parts = component.key.split(":")
+        if kind in MACOS_UNRESOLVED:
+            return {"unsupported": True, "review": MACOS_UNRESOLVED[kind]}
         identifier = parts[0] if parts else "macos"
         return {
             "product": f"pkg:generic/macos-{kind}/{quote(identifier, safe='')}",

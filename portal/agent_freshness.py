@@ -15,12 +15,15 @@ def recent_device(prefix="", *, now=None):
 
 def recent_component(prefix=""):
     cutoff = timezone.now() - timedelta(hours=12)
-    return Q(**{f"{prefix}observed_at__gte": cutoff}) | Q(
-        **{
-            f"{prefix}last_report_id": F(f"{prefix}device__inventory_baseline_id"),
-            f"{prefix}device__inventory_verified_at__gte": cutoff,
-        }
-    )
+    return (
+        Q(**{f"{prefix}observed_at__gte": cutoff})
+        | Q(
+            **{
+                f"{prefix}last_report_id": F(f"{prefix}device__inventory_baseline_id"),
+                f"{prefix}device__inventory_verified_at__gte": cutoff,
+            }
+        )
+    ) & ~Q(**{f"{prefix}package_identity__has_key": "identity_unverified"})
 
 
 def inventory_applied(prefix=""):

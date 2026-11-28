@@ -22,6 +22,13 @@ import (
 )
 
 const macScope = "macos-machine"
+const macUnknownBundle = "mac-app:unidentified:"
+const macBundleDirectory = "mac-app:directory:"
+
+func unresolvedMacBundle(key string) bool {
+	return strings.HasPrefix(key, macUnknownBundle) || strings.HasPrefix(key, macBundleDirectory)
+}
+
 const maxPlist = 1024 * 1024
 
 var bundleID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -55,17 +62,29 @@ func plistInfo(raw []byte) (map[string]string, error) {
 	result := map[string]string{}
 	conflicted := map[string]bool{}
 	depth := 0
+	sawPlist, sawDict := false, false
 	key := ""
 	for {
 		token, err := d.Token()
 		if err != nil {
-			if err == io.EOF && depth == 0 {
+			if err == io.EOF && depth == 0 && sawDict {
 				return result, nil
 			}
 			return nil, errors.New("invalid property list")
 		}
 		switch item := token.(type) {
 		case xml.StartElement:
+			if depth == 0 {
+				if sawPlist || item.Name.Local != "plist" {
+					return nil, errors.New("invalid property list root")
+				}
+				sawPlist = true
+			} else if depth == 1 {
+				if sawDict || item.Name.Local != "dict" {
+					return nil, errors.New("property list root is not an app metadata dictionary")
+				}
+				sawDict = true
+			}
 			if depth == 2 && (item.Name.Local == "key" || item.Name.Local == "string") {
 				var value string
 				if err := d.DecodeElement(&value, &item); err != nil {
@@ -194,19 +213,20 @@ type macCoverageIssue struct {
 	Source string `json:"source"`
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+	Note   bool   `json:"note,omitempty"`
 }
 
-func scanMacRoot(path string, receipt bool, seen map[string]component, issue func(string, error)) (bool, error) {
+func scanMacRoot(path string, receipt bool, seen map[string]component, issue func(string, error, bool)) (bool, error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return false, err
 	}
 	defer root.Close()
 	complete := true
-	incomplete := func(name string, err error) {
-		complete = false
+	record := func(name string, err error, note bool) {
+		complete = complete && note
 		if issue != nil {
-			issue(filepath.Join(path, name), err)
+			issue(filepath.Join(path, name), err, note)
 		}
 	}
 	var visit func(string, int) error
@@ -228,35 +248,49 @@ func scanMacRoot(path string, receipt bool, seen map[string]component, issue fun
 					err = errors.New("PackageIdentifier does not match the installer receipt")
 				}
 				if err != nil {
-					incomplete(name, err)
+					record(name, err, false)
 					continue
 				}
 				key := "receipt:" + id
 				seen[key] = macComponent(key, id, info["PackageVersion"])
 			case !receipt && entry.IsDir() && strings.HasSuffix(strings.ToLower(entry.Name()), ".app"):
 				info, plist, err := readMacBundleInfo(root, name)
-				id := info["CFBundleIdentifier"]
-				if err == nil && !bundleID.MatchString(id) {
-					err = errors.New("CFBundleIdentifier is missing, unsupported or conflicting")
+				pathHash := digest([]byte(filepath.Join(path, name)))
+				fallbackName := strings.TrimSpace(strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())))
+				if !observationText(fallbackName, 128) {
+					fallbackName = "Unidentified app"
 				}
-				if err != nil {
-					incomplete(plist, err)
-					continue
+				if os.IsNotExist(err) {
+					key := "directory:" + pathHash
+					seen[key] = macComponent(key, fallbackName, "")
+					record(plist, errors.New("app directory found without bundle metadata"), true)
+				} else if err != nil {
+					record(plist, err, false)
+				} else {
+					id, display := info["CFBundleIdentifier"], info["CFBundleName"]
+					version := info["CFBundleShortVersionString"]
+					if !observationText(version, 120) {
+						version = info["CFBundleVersion"]
+					}
+					if bundleID.MatchString(id) {
+						if !observationText(display, 128) {
+							display = id
+						}
+						key := "bundle:" + id + ":" + pathHash
+						seen[key] = macComponent(key, display, version)
+					} else {
+						if !observationText(display, 128) {
+							display = fallbackName
+						}
+						key := "unidentified:" + pathHash
+						seen[key] = macComponent(key, display, version)
+						record(plist, errors.New("CFBundleIdentifier is missing, unsupported or conflicting"), true)
+					}
 				}
-				display := info["CFBundleName"]
-				if !observationText(display, 128) {
-					display = id
-				}
-				version := info["CFBundleShortVersionString"]
-				if !observationText(version, 120) {
-					version = info["CFBundleVersion"]
-				}
-				key := "bundle:" + id + ":" + digest([]byte(filepath.Join(path, name)))
-				seen[key] = macComponent(key, display, version)
 			case !receipt && entry.IsDir() && depth < 2 &&
 				!strings.HasPrefix(entry.Name(), ".") && !strings.Contains(entry.Name(), "."):
 				if err := visit(name, depth+1); err != nil {
-					incomplete(name, err)
+					record(name, err, false)
 				}
 			}
 			if len(seen) > 5000 {
@@ -384,14 +418,14 @@ func macInventoryGaps(seen map[string]component, apps, systemApps, receipts stri
 		{systemApps, "macos-system-applications", false},
 		{receipts, "macos-installer-receipts", true},
 	} {
-		record := func(path string, err error) {
+		record := func(path string, err error, note bool) {
 			if issue != nil {
-				issue(macCoverageIssue{Source: source.gap, Path: path, Reason: err.Error()})
+				issue(macCoverageIssue{Source: source.gap, Path: path, Reason: err.Error(), Note: note})
 			}
 		}
 		ok, err := scanMacRoot(source.path, source.receipts, seen, record)
 		if err != nil {
-			record(source.path, err)
+			record(source.path, err, false)
 		}
 		if err != nil || !ok {
 			gaps = append(gaps, source.gap)

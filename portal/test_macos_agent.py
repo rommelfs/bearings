@@ -9,6 +9,8 @@ from django.test import override_settings
 from . import agents, test_agents
 from .agent_protocol import report_data
 from .models import Installation
+from .netbox_export import snapshot
+from .agent_freshness import recent_component
 from .tests import Fixture
 
 
@@ -77,6 +79,7 @@ class MacOSAgentTests(Fixture):
         self.assertIn(response.status_code, (200, 202), response.content)
         self.assertEqual(response.json()["status"], "applied")
         self.assertEqual(response["Bearings-MacOS-Coverage"], "1")
+        self.assertEqual(response["Bearings-MacOS-App-Observations"], "1")
 
         self.relax()
         incomplete = self.mac_report(3)
@@ -117,6 +120,60 @@ class MacOSAgentTests(Fixture):
         self.device.refresh_from_db()
         self.assertFalse(self.device.inventory_capture_gaps)
         self.assertIsNotNone(self.device.inventory_success_at)
+
+    def test_unresolved_mac_app_preserves_prior_installation_without_claiming_freshness(self):
+        self.enroll()
+        first = self.mac_report()
+        self.assertEqual(self.send(first).status_code, 202)
+        agents.process_pending()
+        known_key = first["components"][1]["key"]
+        previous = self.device.components.get(key=known_key)
+        location = known_key.rsplit(":", 1)[-1]
+
+        self.relax()
+        unresolved = self.mac_report(2)
+        unresolved["components"][1] = self.component("mac-app:unidentified:" + location, "Example", "4.3")
+        unresolved["components"].append(self.component("mac-app:directory:" + "b" * 64, "App stub", ""))
+        self.assertEqual(self.send(unresolved).status_code, 202)
+        agents.process_pending()
+        self.device.refresh_from_db()
+        previous.refresh_from_db()
+        self.assertEqual(self.device.inventory_baseline_id.hex, unresolved["report_id"].replace("-", ""))
+        self.assertEqual(self.device.inventory_capture_gaps, [])
+        self.assertIsNone(previous.missing_since)
+        self.assertTrue(previous.stale)
+        self.assertFalse(self.device.components.filter(recent_component(), pk=previous.pk).exists())
+        self.assertEqual(previous.installation.version, "4.2")
+        unknown = self.device.components.get(key=unresolved["components"][1]["key"])
+        self.assertIsNone(unknown.installation_id)
+        exported = {item["key"]: item for item in snapshot(self.device)["software"]}
+        self.assertNotIn(unknown.key, exported)
+        self.assertTrue(exported[known_key]["package_identity"]["identity_unverified"])
+        self.login(self.admin)
+        asset_page = self.client.get(self.url("asset", pk=self.asset.pk))
+        self.assertContains(asset_page, "2 macOS app observations need review")
+        page = self.client.get(self.url("agent-center"), {"device": self.device.pk})
+        self.assertContains(page, "App metadata read; bundle identity needs review")
+        self.assertContains(page, "App directory observed; bundle metadata unavailable")
+
+        self.relax()
+        found = self.mac_report(3)
+        self.assertEqual(self.send(found).status_code, 202)
+        agents.process_pending()
+        previous.refresh_from_db()
+        unknown.refresh_from_db()
+        self.assertFalse(previous.stale)
+        self.assertIsNotNone(unknown.missing_since)
+
+    def test_mac_directory_evidence_requires_unique_location_and_empty_version(self):
+        report = self.mac_report()
+        report["components"].append(self.component("mac-app:directory:" + "a" * 64, "App stub", ""))
+        with self.assertRaises(ValueError):
+            report_data(report)
+        report = self.mac_report()
+        report["components"].append(self.component("mac-app:directory:" + "b" * 64, "App stub", "1"))
+        with self.assertRaises(ValueError):
+            report_data(report)
 
     def test_macos_scope_refuses_inconsistent_os_and_component_identity(self):
         report = self.mac_report()
