@@ -544,8 +544,10 @@ class MISPTransportTests(TestCase):
                         "MISP_CIRCL_TOKEN": "synthetic-transport-key",
                     },
                 ):
-                    self.assertEqual(len(snapshot(source)), 10)
+                    window = (1699999000, 1700001000)
+                    self.assertEqual(len(snapshot(source, window=window)), 10)
                     self.assertEqual([call[2]["page"] for call in calls], [1, 2])
+                    self.assertTrue(all(call[2]["event_timestamp"] == list(window) for call in calls))
                     self.assertTrue(
                         all(c[0] == "/events/restSearch" and c[1] == "synthetic-transport-key" for c in calls)
                     )

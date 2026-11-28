@@ -50,6 +50,7 @@ BACKGROUND_FIELDS = {
         "last_attempt",
         "last_success",
         "cache_observed_at",
+        "cache_window_start",
         "error",
         "generation",
         "syncing_until",

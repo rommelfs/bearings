@@ -9,6 +9,7 @@ from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 from .access import audit, require
 from .connectors.http import ConnectorError, approved_base, request_json
+from .misp import DEFAULT_LOOKBACK_DAYS
 from .misp_credentials import encrypt, encryption_ready
 from .models import MISPInstance, MISPRefresh, MISPServer, Membership, Organization, PublicRegistrationBucket
 
@@ -110,6 +111,8 @@ def connect(actor, org, server, token):
         source.credential_kind = "encrypted"
         source.credential_ciphertext = encrypt(source, token)
         source.enabled = True
+        source.lookback_days = source.lookback_days or DEFAULT_LOOKBACK_DAYS
+        source.cache_window_start = None
         source.last_attempt, source.last_success, source.syncing_until = None, None, None
         source.generation = uuid.uuid4()
         source.error = "Personal key connected; awaiting a complete refresh using this key"
@@ -118,6 +121,32 @@ def connect(actor, org, server, token):
         MISPRefresh.objects.filter(source=source).delete()
         audit(actor, org, "misp.customer_connected", source.pk)
         return source
+
+
+@transaction.atomic
+def set_window(actor, source_id, days):
+    source = MISPInstance.objects.select_for_update().get(
+        pk=source_id, owner=actor, organization__isnull=False, enabled=True
+    )
+    require(member(actor, source.organization) and source.organization.merged_into_id is None)
+    source.lookback_days = days
+    source.last_attempt = source.last_success = source.cache_window_start = source.syncing_until = None
+    source.generation = uuid.uuid4()
+    source.error = "Event window saved; awaiting a complete refresh."
+    source.full_clean()
+    source.save(
+        update_fields=[
+            "lookback_days",
+            "cache_window_start",
+            "last_attempt",
+            "last_success",
+            "syncing_until",
+            "generation",
+            "error",
+        ]
+    )
+    MISPRefresh.objects.filter(source=source).delete()
+    audit(actor, source.organization, "misp.customer_window_changed", source.pk, days=days)
 
 
 @transaction.atomic

@@ -5,7 +5,7 @@ from unittest.mock import patch
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import Client, override_settings
 from .tests import Fixture
-from .models import MISPInstance, MISPServer, InfrastructureClaim, AuditEvent, Membership
+from .models import MISPInstance, MISPRefresh, MISPServer, InfrastructureClaim, AuditEvent, Membership
 from . import misp
 from .misp_customer import connect, disconnect
 from .misp_credentials import encrypt, decrypt
@@ -62,7 +62,7 @@ class CustomerMISPTests(Fixture):
             token_env_var="MISP_UNIVERSAL_TOKEN",
             base_url=self.server.base_url,
         )
-        customer = event_payload()["Event"]
+        customer = event_payload(timestamp=int(timezone.now().timestamp()))["Event"]
         customer["Attribute"] = [{"type": "domain", "value": "customer-visible.example.invalid"}]
         universal = copy.deepcopy(customer)
         universal["Attribute"].append(
@@ -93,6 +93,83 @@ class CustomerMISPTests(Fixture):
         self.assertNotEqual(customer_event.pk, circ_event.pk)
         self.assertNotIn("CIRCL-restricted", str(customer_event.payload))
         self.assertIn("CIRCL-restricted", str(circ_event.payload))
+
+    def test_capacity_fallback_publishes_only_the_effective_window(self):
+        source = self.connected()
+        now = int(timezone.now().timestamp())
+        rows = [
+            event_payload(timestamp=now - 25 * misp.DAY),
+            event_payload(timestamp=now - 15 * misp.DAY),
+            event_payload(timestamp=now - misp.DAY),
+        ]
+        for i, row in enumerate(rows, start=1):
+            row["Event"]["id"] = str(i)
+        windows = []
+
+        def upstream(method, _url, **kwargs):
+            if method == "GET":
+                return {"User": {"id": 71}}
+            start, end = kwargs["json"]["event_timestamp"]
+            windows.append((start, end))
+            return {"response": [row for row in rows if start <= int(row["Event"]["timestamp"]) <= end]}
+
+        with (
+            patch("portal.connectors.misp.approved_base", return_value=self.server.base_url),
+            patch("portal.connectors.misp.request_json", side_effect=upstream),
+            patch("portal.connectors.misp.MAX_EVENTS", 2),
+        ):
+            self.assertIsNone(misp.sync_source(source.pk))
+            self.assertFalse(source.events.exists())
+            self.assertTrue(MISPRefresh.objects.filter(source=source).exists())
+            self.assertEqual(misp.sync_source(source.pk, due=True), 1)
+            self.assertLessEqual(windows[0][1], windows[1][1])
+            self.assertEqual(windows[0][1] - windows[0][0], 30 * misp.DAY)
+            self.assertEqual(windows[1][1] - windows[1][0], 7 * misp.DAY)
+            self.assertEqual(misp.sync_source(source.pk), 1)
+            self.assertEqual(windows[2][1] - windows[2][0], 7 * misp.DAY)
+        source.refresh_from_db()
+        self.assertEqual(source.lookback_days, 30)
+        self.assertEqual(int(source.cache_window_start.timestamp()), windows[2][0])
+        self.assertEqual(misp.visible_events(self.admin).count(), 1)
+        self.login(self.admin)
+        response = self.client.get("/misp/")
+        self.assertContains(response, "Requested event lookback: 30 days")
+        self.assertContains(response, "Last complete event window:")
+
+    def test_owner_can_change_window_without_replacing_key_or_showing_old_cache(self):
+        source = self.connected()
+        event = self.imported(source)
+        original_key = source.credential_ciphertext
+        MISPRefresh.objects.create(source=source, started_at=timezone.now(), state={})
+        self.login(self.editor)
+        data = {"action": "set-window", "source": source.pk, "days": 14}
+        self.assertEqual(self.client.post("/misp/connections/", data).status_code, 404)
+        self.login(self.admin)
+        self.assertContains(self.client.get("/misp/connections/"), "Save event window")
+        self.assertEqual(self.client.post("/misp/connections/", data).status_code, 302)
+        source.refresh_from_db()
+        self.assertEqual(source.lookback_days, 14)
+        self.assertEqual(source.credential_ciphertext, original_key)
+        self.assertIsNone(source.last_attempt)
+        self.assertIsNone(source.last_success)
+        self.assertIsNone(source.cache_window_start)
+        self.assertFalse(MISPRefresh.objects.filter(source=source).exists())
+        self.assertTrue(source.events.filter(pk=event.pk).exists())
+        self.assertFalse(misp.visible_events(self.admin).exists())
+
+    def test_connector_refuses_events_outside_the_window(self):
+        source = self.connected()
+        with (
+            patch("portal.connectors.misp.approved_base", return_value=self.server.base_url),
+            patch(
+                "portal.connectors.misp.request_json",
+                side_effect=[{"User": {"id": 71}}, {"response": [self.payload]}],
+            ),
+        ):
+            with self.assertRaisesMessage(ConnectorError, "outside the requested time window"):
+                misp.sync_source(source.pk)
+        self.assertFalse(source.events.exists())
+        self.assertFalse(MISPRefresh.objects.filter(source=source).exists())
 
     def test_cipher_tamper_different_owner_and_missing_key_have_no_environment_fallback(self):
         source = self.connected()

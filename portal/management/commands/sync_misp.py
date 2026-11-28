@@ -59,9 +59,9 @@ class Command(BaseCommand):
             attempted += 1
             try:
                 count = sync_source(source.pk, due=options["due"])
-            except ConnectorError:
+            except ConnectorError as error:
                 failed += 1
-                self.stderr.write(f"MISP source {source.pk}: refresh failed; cache access suspended")
+                self.stderr.write(f"MISP source {source.pk}: {error}")
                 continue
             finally:
                 if Path("/tmp/bearings-worker-heartbeat").exists():

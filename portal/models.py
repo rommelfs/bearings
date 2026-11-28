@@ -1891,6 +1891,12 @@ class MISPInstance(models.Model):
     allow_private = models.BooleanField(default=False)
     refresh_minutes = models.PositiveIntegerField(default=5)
     max_age_minutes = models.PositiveIntegerField(default=10)
+    lookback_days = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="Event modification window in days (1–365). Blank allows an unfiltered staff refresh.",
+    )
+    cache_window_start = models.DateTimeField(null=True, blank=True, editable=False)
     last_attempt = models.DateTimeField(null=True, blank=True)
     last_success = models.DateTimeField(null=True, blank=True)
     cache_observed_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -1913,6 +1919,8 @@ class MISPInstance(models.Model):
             ) from None
         if not re.fullmatch(r"MISP_[A-Z0-9_]*TOKEN", self.token_env_var):
             raise ValidationError("Use a server-side MISP_*TOKEN credential reference")
+        if self.lookback_days is not None and not 1 <= self.lookback_days <= 365:
+            raise ValidationError("Set the MISP event window to 1–365 days")
         if not 5 <= self.refresh_minutes <= 60 or not self.refresh_minutes <= self.max_age_minutes <= 60:
             raise ValidationError("Refresh must be 5–60 minutes and maximum cache age refresh–60 minutes")
         if self.organization_id and (self.credential_kind != "encrypted" or not self.server_id):

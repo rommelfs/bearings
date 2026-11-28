@@ -26,3 +26,19 @@ worker turns. Wait for **Last complete refresh** to show a time before
 researching events. If a response for one event still exceeds 2 MB, or the
 whole visible snapshot exceeds 500 events or 20 MB, check the connection with
 your MISP operator. The source does not publish an incomplete list.
+
+
+## Choose the event window
+
+In **My personal MISP connection**, set **Event lookback in days** for your
+connection and choose **Save event window**. The default is 30 days, and you can
+request 1–365 days. The filter uses MISP's event modification time. Saving
+queues a new scan with your existing key.
+
+If the selected window exceeds the response or snapshot size limits, Bearings
+tries a shorter window. **My MISP** displays the requested lookback and the
+start and end of the last complete window. Use those dates to decide whether
+an event could have been included in indicator research. Bearings reuses
+the shorter window for subsequent refreshes. Save the setting again to
+retry the originally requested period. A one-hour window is the smallest
+automatic fallback.

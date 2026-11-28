@@ -20,6 +20,10 @@ class MISPRefreshError(ConnectorError):
     """A fixed MISP refresh diagnostic suitable for displaying to the owner."""
 
 
+class MISPRefreshCapacityExceeded(MISPRefreshError):
+    """The selected time window exceeds the bounded local cache."""
+
+
 @dataclass
 class MISPContinuation:
     rows: list
@@ -37,7 +41,7 @@ class MISPContinuation:
 
 
 @sensitive_variables()
-def snapshot(source, *, resume=None, resumable=False):
+def snapshot(source, *, resume=None, resumable=False, window=None):
     source.full_clean()
     if not source.enabled:
         raise ConnectorError("MISP source is disabled")
@@ -79,6 +83,7 @@ def snapshot(source, *, resume=None, resumable=False):
                 base,
                 source.allow_private,
                 token,
+                window,
             ]
         ),
         algorithm="sha256",
@@ -86,7 +91,7 @@ def snapshot(source, *, resume=None, resumable=False):
     resume = resume if resume and resume["binding"] == binding else None
     rows = list(resume["rows"]) if resume else []
     if resume and resume.get("complete"):
-        verify_manifest(base, headers, rows, deadline)
+        verify_manifest(base, headers, rows, deadline, window)
         return rows
     size = resume["page_size"] if resume else PAGE_SIZE
     initial_position = (len(rows), size)
@@ -97,7 +102,7 @@ def snapshot(source, *, resume=None, resumable=False):
     if rows:
         # Confirm the boundary has not shifted while this source was waiting for its next turn.
         try:
-            boundary = event_page(base, headers, len(rows) // size, size, deadline)
+            boundary = event_page(base, headers, len(rows) // size, size, deadline, window=window)
         except ResponseTooLarge:
             raise MISPRefreshError(
                 "MISP changed the previous page during refresh. The scan will restart."
@@ -111,10 +116,12 @@ def snapshot(source, *, resume=None, resumable=False):
                 return MISPContinuation(rows, size, binding)
             raise MISPRefreshError("MISP could not complete a page within the refresh time budget.")
         try:
-            page = event_page(base, headers, len(rows) // size + 1, size, deadline)
+            page = event_page(base, headers, len(rows) // size + 1, size, deadline, window=window)
         except ResponseTooLarge:
             if size == 1:
-                raise MISPRefreshError("The MISP response for one event exceeds the 2 MB limit.") from None
+                raise MISPRefreshCapacityExceeded(
+                    "The MISP response for one event exceeds the 2 MB limit."
+                ) from None
             size = next(candidate for candidate in PAGE_SIZES if candidate < size and size % candidate == 0)
             continue
         except ResponseDeadlineExceeded:
@@ -127,7 +134,7 @@ def snapshot(source, *, resume=None, resumable=False):
                 raise MISPRefreshError("MISP changed event order or repeated events during refresh.")
             total_bytes += len(json.dumps(event, ensure_ascii=True).encode())
             if total_bytes > MAX_BYTES or len(rows) >= MAX_EVENTS:
-                raise MISPRefreshError("MISP snapshot exceeds the 500-event or 20 MB total limit.")
+                raise MISPRefreshCapacityExceeded("MISP snapshot exceeds the 500-event or 20 MB total limit.")
             last_id = native_id
             identities.add(event["uuid"])
             rows.append(event)
@@ -138,7 +145,7 @@ def snapshot(source, *, resume=None, resumable=False):
 
 
 @sensitive_variables()
-def event_page(base, headers, page, size, deadline, *, metadata=False):
+def event_page(base, headers, page, size, deadline, *, metadata=False, window=None):
     body = request_json(
         "POST",
         base + "/events/restSearch",
@@ -152,6 +159,7 @@ def event_page(base, headers, page, size, deadline, *, metadata=False):
             "withAttachments": False,
             "excludeLocalTags": False,
             "deleted": False,
+            **({"event_timestamp": list(window)} if window else {}),
         },
         timeout=10,
         deadline=deadline,
@@ -160,17 +168,20 @@ def event_page(base, headers, page, size, deadline, *, metadata=False):
         raise ConnectorError("Unsupported MISP event-search envelope; no cached data changed")
     if len(body["response"]) > size:
         raise ConnectorError("MISP ignored the page limit")
-    return [validate_event(wrapper) for wrapper in body["response"]]
+    events = [validate_event(wrapper) for wrapper in body["response"]]
+    if window and any(not window[0] <= int(event["timestamp"]) <= window[1] for event in events):
+        raise MISPRefreshError("MISP returned events outside the requested time window.")
+    return events
 
 
 @sensitive_variables()
-def verify_manifest(base, headers, rows, deadline):
+def verify_manifest(base, headers, rows, deadline, window):
     """Confirm that staged events are still visible and the ordered revision set is unchanged."""
     expected = [(int(row["id"]), row["uuid"], int(row["timestamp"])) for row in rows]
     offset, size = 0, 50
     while time.monotonic() < deadline:
         try:
-            page = event_page(base, headers, offset // size + 1, size, deadline, metadata=True)
+            page = event_page(base, headers, offset // size + 1, size, deadline, metadata=True, window=window)
         except ResponseTooLarge:
             if size == 1:
                 raise MISPRefreshError(

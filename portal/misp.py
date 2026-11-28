@@ -3,18 +3,34 @@
 import hashlib
 import json
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from .access import audit, is_analyst, require, ANALYST_GROUP
 from .connectors.http import ConnectorError
-from .connectors.misp import MISPContinuation, MISPRefreshError, snapshot
+from .connectors.misp import MISPContinuation, MISPRefreshCapacityExceeded, MISPRefreshError, snapshot
 from .models import MISPEvent, MISPInstance, MISPRefresh, Membership
 
 
 REFRESHING = "MISP refresh in progress; waiting for a complete snapshot."
+DEFAULT_LOOKBACK_DAYS = 30
+DAY = 86_400
+FALLBACK_SECONDS = (7 * DAY, DAY, 6 * 3600, 3600)
+
+
+def scan_window(source, now):
+    lookback = source.lookback_days or (DEFAULT_LOOKBACK_DAYS if source.organization_id else None)
+    if lookback is None:
+        return None
+    duration = lookback * DAY
+    if source.cache_window_start and source.cache_observed_at:
+        previous = int(source.cache_observed_at.timestamp()) - int(source.cache_window_start.timestamp())
+        if previous in FALLBACK_SECONDS:
+            duration = min(duration, previous)
+    end = int(now.timestamp())
+    return [end - duration, end]
 
 
 def digest(event):
@@ -109,6 +125,8 @@ def sync_source(pk, *, due=False):
             staged.delete()
             staged = None
         started_at = staged.started_at if staged else now
+        window = staged.state.get("window") if staged else scan_window(source, now)
+        checkpoint = staged.state if staged and "rows" in staged.state else None
         source.generation, source.syncing_until, source.last_attempt = (
             generation,
             now + timedelta(minutes=2),
@@ -116,7 +134,7 @@ def sync_source(pk, *, due=False):
         )
         source.save(update_fields=["generation", "syncing_until", "last_attempt"])
     try:
-        rows = snapshot(source, resume=staged.state if staged else None, resumable=True)
+        rows = snapshot(source, resume=checkpoint, resumable=True, window=window)
         with transaction.atomic():
             current = MISPInstance.objects.select_for_update().get(pk=pk)
             if (
@@ -130,6 +148,7 @@ def sync_source(pk, *, due=False):
                 or current.misp_user_id != source.misp_user_id
                 or current.organization_id != source.organization_id
                 or current.server_id != source.server_id
+                or current.lookback_days != source.lookback_days
                 or current.allow_private != source.allow_private
                 or current.credential_nonce != source.credential_nonce
                 or current.credential_kind != source.credential_kind
@@ -142,7 +161,8 @@ def sync_source(pk, *, due=False):
                 raise MISPRefreshError("MISP refresh expired before a complete snapshot was available.")
             if isinstance(rows, MISPContinuation):
                 MISPRefresh.objects.update_or_create(
-                    source=current, defaults={"started_at": started_at, "state": rows.state()}
+                    source=current,
+                    defaults={"started_at": started_at, "state": {**rows.state(), "window": window}},
                 )
                 current.error, current.syncing_until = REFRESHING, None
                 current.save(update_fields=["error", "syncing_until"])
@@ -177,11 +197,48 @@ def sync_source(pk, *, due=False):
             current.events.exclude(pk__in=seen).update(available=False, review_digest="")
             MISPRefresh.objects.filter(source=current).delete()
             current.last_success, current.cache_observed_at = finished_at, started_at
+            current.cache_window_start = datetime.fromtimestamp(window[0], UTC) if window else None
             current.error, current.syncing_until = "", None
-            current.save(update_fields=["last_success", "cache_observed_at", "error", "syncing_until"])
+            current.save(
+                update_fields=[
+                    "last_success",
+                    "cache_observed_at",
+                    "cache_window_start",
+                    "error",
+                    "syncing_until",
+                ]
+            )
             audit(None, None, "misp.cache_refreshed", current.pk, events=len(rows))
         return len(rows)
     except (ConnectorError, ValidationError) as exc:
+        if isinstance(exc, MISPRefreshCapacityExceeded) and window:
+            shorter = next((seconds for seconds in FALLBACK_SECONDS if seconds < window[1] - window[0]), None)
+            if shorter:
+                retry_started = timezone.now()
+                retry_end = int(retry_started.timestamp())
+                with transaction.atomic():
+                    current = (
+                        MISPInstance.objects.select_for_update()
+                        .filter(
+                            pk=pk,
+                            generation=generation,
+                            enabled=True,
+                            lookback_days=source.lookback_days,
+                            syncing_until__gt=timezone.now(),
+                        )
+                        .first()
+                    )
+                    if current:
+                        MISPRefresh.objects.update_or_create(
+                            source=current,
+                            defaults={
+                                "started_at": retry_started,
+                                "state": {"window": [retry_end - shorter, retry_end]},
+                            },
+                        )
+                        current.error, current.syncing_until = REFRESHING, None
+                        current.save(update_fields=["error", "syncing_until"])
+                return None
         # Token, upstream bodies and generic exception details never reach the source status.
         diagnostic = (
             str(exc)

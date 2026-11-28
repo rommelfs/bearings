@@ -27,8 +27,7 @@ Background snapshots recheck the pinned native identity with the same key
 before each worker turn. Event search requests verified HTTPS with no
 redirects, order events by native ID and exclude attachments and deleted events.
 A response that exceeds 2 MB is retried at the same offset with fewer results
-per page (ten, five, then one). A one-event response that is still too large
-gets a specific connection status. The 2 MB response cap, 500-event/20 MB
+per page (ten, five, then one). A window that exceeds the cache limits can be retried with a shorter duration. A remaining one-event size violation gets a specific connection status. The 2 MB response cap, 500-event/20 MB
 snapshot limits and per-request timeouts remain in force.
 
 Each worker turn has a 30-second response budget plus a possible bounded in-flight socket wait. On reaching that budget
@@ -48,6 +47,18 @@ refresh. Cache freshness is measured from the start of collection, not the
 time the last page arrived. The connection status distinguishes in-progress
 refreshes and oversized responses from general upstream errors. No inventory,
 company name or contact is uploaded to MISP.
+
+Personal sources default to a 30-day event-modification window configurable
+from 1 to 365 days. A worker cycle pins the native `event_timestamp` bounds
+for all pages and manifest checks and refuses rows outside them. If the window
+exceeds the response or snapshot size limits, the next turn tries a shorter
+window from seven days, one day, six hours and one hour, using only durations
+below the current choice. The next scheduled refresh reuses a successful
+shorter duration until the owner saves the requested window again. Operators
+can select a window for staff sources; an unset staff window keeps the
+existing unfiltered protocol. The cache and UI record the actual window;
+changing the setting invalidates a pending scan without replacing the key.
+
 
 Defaults are a five-minute refresh and ten-minute maximum cache age (operator configurable up to sixty). Native permission revocation therefore has a bounded delay until refresh/expiry, not instantaneous per-request upstream enforcement. Navigation never calls MISP or renews stale permission evidence. This is a read cache, not native MISP replication or a strong upstream snapshot. Incremental synchronization for larger corpora remains future work.
 

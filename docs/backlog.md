@@ -448,7 +448,8 @@ Implemented [optional personal customer MISP connections](user-guide/personal-mi
 The [refresh worker](integrations/misp.md) now scales down oversized pages
 and resumes bounded snapshots across worker turns. It verifies the visible
 event manifest before publishing a resumed scan; larger total corpora remain
-outside this pilot.
+outside this pilot. Personal sources configure an event-modification window and
+report the actual coverage when capacity forces a shorter scan.
 
 
 ## Company membership and consolidation
