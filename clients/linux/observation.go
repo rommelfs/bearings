@@ -14,13 +14,14 @@ import (
 )
 
 type operatingSystem struct {
-	ID           string `json:"id"`
-	Version      string `json:"version"`
-	Architecture string `json:"architecture"`
-	Kernel       string `json:"kernel"`
-	Build        string `json:"build,omitempty"`
-	KernelScope  string `json:"kernel_scope,omitempty"`
-	RebootHint   string `json:"reboot_hint"`
+	MacUpdates   *macUpdateEvidence `json:"macos_updates,omitempty"`
+	ID           string             `json:"id"`
+	Version      string             `json:"version"`
+	Architecture string             `json:"architecture"`
+	Kernel       string             `json:"kernel"`
+	Build        string             `json:"build,omitempty"`
+	KernelScope  string             `json:"kernel_scope,omitempty"`
+	RebootHint   string             `json:"reboot_hint"`
 }
 type packageSource struct {
 	Name    string `json:"name"`

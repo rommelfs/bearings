@@ -259,7 +259,7 @@ def report_data(data):
     exact(
         data["os"],
         ("id", "version", "architecture", "kernel", "reboot_hint"),
-        ("kernel_scope", "windows_update", "build"),
+        ("kernel_scope", "windows_update", "build", "macos_updates"),
     )
     if not isinstance(data["os"].get("kernel_scope", "unknown"), str) or data["os"].get(
         "kernel_scope", "unknown"
@@ -286,6 +286,12 @@ def report_data(data):
             or operating["reboot_hint"] != "unknown"
         ):
             raise ValueError("macOS inventory only covers machine OS and installation metadata")
+    if "macos_updates" in data["os"]:
+        from .macos_updates import validate
+
+        if not macos:
+            raise ValueError("macOS update evidence requires macOS inventory")
+        validate(data["os"]["macos_updates"], data["os"], observed)
     if windows != (data["os"]["id"] == "windows"):
         raise ValueError("Windows OS and machine scope must agree")
     if windows and (

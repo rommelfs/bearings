@@ -96,7 +96,7 @@ def snapshot(device):
         "observed_at": device.last_observed_at.isoformat(),
         "network_observed_at": (device.network_observed_at or device.created_at).isoformat(),
         "network": device.reported_network,
-        "os": device.os,
+        "os": {key: value for key, value in device.os.items() if key != "macos_updates"},
         "services": device.services,
         "software": components,
         "software_count": len(components),

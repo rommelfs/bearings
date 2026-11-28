@@ -55,6 +55,8 @@ func (s *store) readInventoryBaseline() (inventoryBaseline, error) {
 			baseline.MacCoverage = 1
 		case "2":
 			baseline.MacCoverage = 2
+		case "3":
+			baseline.MacCoverage = 3
 		}
 	}
 	return baseline, nil
@@ -153,6 +155,7 @@ type pendingObservation struct {
 	Extended      bool
 	MacCoverage   bool
 	MacUnresolved bool
+	MacUpdates    bool
 	Fingerprint   string
 }
 
@@ -174,7 +177,7 @@ func readPendingObservation(raw []byte) (pendingObservation, error) {
 			return pendingObservation{}, err
 		}
 		item := pendingObservation{
-			ReportID: r.ReportID, Sequence: r.Sequence, Extended: r.Gaps != nil,
+			ReportID: r.ReportID, Sequence: r.Sequence, Extended: r.Gaps != nil, MacUpdates: r.OS.MacUpdates != nil,
 			MacCoverage: r.Scope == macScope && !r.Complete && r.Gaps != nil,
 			MacUnresolved: r.Scope == macScope && slices.ContainsFunc(r.Components, func(c component) bool {
 				return unresolvedMacBundle(c.Key)

@@ -183,11 +183,43 @@ The first full capture establishes the complete-inventory baseline.
 The client observes the running macOS version, build and Darwin kernel, app
 bundles under `/Applications` and `/System/Applications`, installer receipts and
 formulae in standard Homebrew Cellars. Installer receipts represent recorded
-package installations. User application directories, custom Cellars, the Apple
-Software Update catalogue and third-party application patch availability are
-outside this collection scope. Generic macOS identities are suitable for
-explicit product-watch mapping. Apple build-specific vulnerability and
-remediation rules require dedicated evidence.
+package installations. User application directories and custom Cellars are
+outside inventory scope. Generic third-party macOS identities are suitable
+for explicit product-watch mapping. macOS update and advisory evidence uses
+the scoped checks below.
+
+### OS, Homebrew and CVE review
+
+**Installed software** retains the macOS version and build. The **macOS and
+Homebrew updates** card reports what Apple Software Update made available to
+the device and what the local Homebrew formula catalog considers outdated.
+The client runs these read-only checks approximately every six hours, while
+the account is signed in. The Apple query uses the host's normal catalog
+connection. The Homebrew query disables automatic catalog refresh and covers
+formulae only. Monitor the check timestamp, source, failures and historical
+results. The client does not install listed updates.
+
+**Automatic CVE discovery** adds a product watch for the agent-owned macOS
+operating system. It looks at Apple CNA records published or updated in the
+last 180 days and retains earlier validated observations. For supported
+records it compares the current installed version and build with Apple's
+fixed release on the same macOS branch. Other branches, unsupported selectors,
+uncertain evidence and stale inventory remain for review. This is not an
+exhaustive historical Apple advisory import.
+
+To extend the review to a third-party product, open **Automatic CVE discovery
+→ Configure product watch**. Set the exact approved public vendor and product
+keys, then choose the default, dotted numeric, or dotted numeric with optional
+`v` profile. The last two recognize structured numeric affected and unaffected
+rules. Products and profiles belong to the organization. The source remains
+the operator-configured catalog. Profiles contain data only and do not
+execute client commands or fetch customer-supplied URLs.
+
+A physical Mac enrolled as LXC can be corrected under **More asset actions →
+Edit local assessment → Kind → Laptop** if the asset is maintained in
+Bearings. Saving a physical kind clears its virtualization declaration and
+preserves the enrolled device and inventory history. Linked upstream assets
+retain their authoritative classification and require source reconciliation.
 
 The client periodically checks its own updates from the configured server.
 It verifies the pinned publisher signature, increasing release sequence, hash

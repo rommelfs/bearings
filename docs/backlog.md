@@ -2,6 +2,13 @@
 
 Canonical issue/milestone definitions are in [backlog.json](backlog.json). GitHub publication is authorized for the public `rommelfs/bearings` repository. `uv run python scripts/sync_backlog.py` publishes missing milestones and issues idempotently by exact title, checks the expected repository identity, and updates nothing already present. The backlog is published as [milestones](https://github.com/rommelfs/bearings/milestones) and [issues](https://github.com/rommelfs/bearings/issues?q=is%3Aissue). The first slice ([#1](https://github.com/rommelfs/bearings/issues/1)) is complete; current issue state is tracked on GitHub. A second publisher run created zero duplicate issues.
 
+## macOS patch and vulnerability review
+
+Added six-hour Apple Software Update and local Homebrew formula observations,
+scoped Apple branch/CNA matching, declarative per-organization version
+profiles, and correction of classification on local observed hosts.
+Native validation and complete Apple historical coverage remain open.
+
 ## Independent macOS publication
 
 The Ubuntu publisher can rebuild only macOS downloads and retains the active

@@ -18,12 +18,13 @@ from django.db.models import (
     When,
 )
 from django.utils import timezone
-from django.db.models.fields.json import KT
+from django.db.models.fields.json import KT, KeyTextTransform
 from django.db.models.functions import Cast
 from .agent_freshness import inventory_applied, recent_component
 from . import distro_oval, distro_results, distro_sources
 from .discovery import RULE as DISCOVERY_RULE
 from .models import DiscoveryRevision, DistroMatch
+from .apple_cves import RULE as APPLE_RULE, PRODUCT as MACOS_PRODUCT
 from .misp_cves import COMPATIBLE_PROOFS, MATCHED_RANGE
 from .distro_projection import ComparableJSON
 from .overview_queries import SNAPSHOT_PROOF_IDS
@@ -195,18 +196,15 @@ CURRENT_AFFECTED = Q(package_current=True, distro_match__queue_proof__verdict="a
 SAVED_AFFECTED = Q(status__in=[*ACTIVE_REVIEWS, "accepted_risk"], analyst_applicability="affected")
 
 
-def current_misp_proof(result):
+def current_discovery_proof(result):
     """A version verdict belongs to the exact evaluated installation and advisory."""
     return (
         DiscoveryRevision.objects.filter(
             match__finding_id=OuterRef("pk"),
             match__result=result,
-            match__watch__vendor__iexact="misp",
-            match__watch__product_key__iexact="misp",
             match__watch__product_id=OuterRef("installation__product_id"),
             match__evidence_revision__record_id=OuterRef("record_id"),
             fingerprint=F("match__input_hash"),
-            snapshot__evaluation_rule__in=COMPATIBLE_PROOFS,
             snapshot__result=result,
         )
         .alias(
@@ -226,11 +224,77 @@ def current_misp_proof(result):
     )
 
 
+def current_misp_proof(result):
+    return current_discovery_proof(result).filter(
+        match__watch__vendor__iexact="misp",
+        match__watch__product_key__iexact="misp",
+        snapshot__evaluation_rule__in=COMPATIBLE_PROOFS,
+    )
+
+
+def current_apple_proof(result):
+    path = "match__finding__installation__agent_component__"
+    return (
+        current_discovery_proof(result)
+        .filter(
+            recent_component(path),
+            snapshot__evaluation_rule=APPLE_RULE,
+            match__watch__vendor="apple",
+            match__watch__product_key="macos",
+            match__watch__product__identifier=MACOS_PRODUCT,
+            **{
+                f"{path}key": "mac-app:os",
+                f"{path}missing_since__isnull": True,
+                f"{path}device__enabled": True,
+                f"{path}device__expires_at__gt": timezone.now(),
+                f"{path}device__asset_id": F("match__finding__installation__asset_id"),
+                f"{path}device__source_id": F("match__finding__installation__asset__source_id"),
+                f"{path}device__organization_id": F("match__finding__organization_id"),
+                f"{path}version": F("match__finding__installation__version"),
+            },
+        )
+        .alias(
+            evaluated_build=KT("snapshot__apple__build"),
+            observed_build=KeyTextTransform("build", F(f"{path}package_identity")),
+            current_build=KeyTextTransform("build", F(f"{path}device__os")),
+        )
+        .filter(
+            evaluated_build=F("observed_build"),
+            evaluated_build__isnull=False,
+            observed_build=F("current_build"),
+        )
+    )
+
+
+def current_profile_proof(result):
+    return (
+        current_discovery_proof(result)
+        .filter(
+            snapshot__version_profile__in=("numeric", "numeric_v"),
+            snapshot__evaluation_rule__startswith="organization-version-profile/v1:",
+        )
+        .alias(
+            profile=KT("snapshot__version_profile"),
+            vendor=KT("snapshot__vendor"),
+            product_key=KT("snapshot__product_key"),
+        )
+        .filter(
+            profile=F("match__watch__version_profile"),
+            vendor=F("match__watch__vendor"),
+            product_key=F("match__watch__product_key"),
+        )
+    )
+
+
 def current_discovery_match():
     # Older snapshots also tagged generic discovery fallbacks with the MISP
     # rule. Only the specialist evaluator's own range decision is positive proof.
     proof = current_misp_proof("potential").filter(snapshot__explanation__endswith=MATCHED_RANGE)
-    return Q(distro_match__isnull=True) & Q(Exists(proof))
+    return Q(distro_match__isnull=True) & (
+        Q(Exists(proof))
+        | Q(Exists(current_apple_proof("potential")))
+        | Q(Exists(current_profile_proof("potential")))
+    )
 
 
 def current_affected():
@@ -247,7 +311,11 @@ def discovery_version_status():
 
 
 def current_discovery_exclusion():
-    return Q(Exists(current_misp_proof("not_affected")))
+    return (
+        Q(Exists(current_misp_proof("not_affected")))
+        | Q(Exists(current_apple_proof("not_affected")))
+        | Q(Exists(current_profile_proof("not_affected")))
+    )
 
 
 def current_version_exclusion():

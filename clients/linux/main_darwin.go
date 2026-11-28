@@ -162,15 +162,23 @@ func (m macInstall) periodic(s *store, compact bool) (result error) {
 		}
 	}
 	observation, captureErr := collectMac()
+	baseline, baselineErr := s.readInventoryBaseline()
+	if baselineErr != nil {
+		return baselineErr
+	}
+	if captureErr == nil && baseline.MacCoverage >= 3 {
+		evidence, err := s.macUpdateEvidence(observation.OS.Build)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "macOS update evidence is unavailable")
+		} else {
+			observation.OS.MacUpdates = evidence
+		}
+	}
 	if compact {
 		err = s.enqueueInventoryCapture(observation, captureErr)
 	} else if captureErr != nil {
 		return captureErr
 	} else {
-		baseline, baselineErr := s.readInventoryBaseline()
-		if baselineErr != nil {
-			return baselineErr
-		}
 		observation.applyCoverageCapabilities(baseline)
 		err = s.enqueue(observation)
 	}

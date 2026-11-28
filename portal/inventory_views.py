@@ -393,6 +393,7 @@ def asset_detail(request, slug, pk):
         .first()
     )
     windows_update = {}
+    macos_updates = []
     if agent_device:
         # These identifiers were checked by the scoped device query above.
         agent_device.asset, agent_device.organization, agent_device.source = asset, org, asset.source
@@ -400,6 +401,10 @@ def asset_detail(request, slug, pk):
         from .windows_updates import presentation
 
         windows_update = presentation(agent_device)
+    elif agent_device and agent_device.os.get("id") == "macos":
+        from .macos_updates import presentation as macos_update_presentation
+
+        macos_updates = macos_update_presentation(agent_device)
     asset_attention = attention_for(request.user, asset, agent_device, findings, windows_update)
     review_paginator = Paginator(severity_first(findings), 25)
     if asset_attention:
@@ -433,6 +438,7 @@ def asset_detail(request, slug, pk):
             "agent_device": agent_device,
             "sync_status": synchronization_status(asset, agent_device),
             "windows_update": windows_update,
+            "macos_updates": macos_updates,
             "asset_attention": asset_attention,
             "page": page,
             "editable": can_edit(request.user, org),

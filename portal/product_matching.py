@@ -28,6 +28,10 @@ def valid_key(value):
 
 
 def suggestions(product):
+    from .apple_cves import PRODUCT, WATCH
+
+    if product.identifier == PRODUCT:
+        return [{"vendor": WATCH[0], "product_key": WATCH[1], "reason": "macOS operating-system inventory"}]
     if product.identifier.startswith("pkg:generic/windows-registration/"):
         from .windows_cves import product_suggestions
 
@@ -92,6 +96,10 @@ def ensure_watch(product, actor=None, *, identity=None):
         enabled=True,
         requested=True,
     )
+    from .apple_cves import is_macos
+
+    if is_macos(watch):
+        watch.interval_minutes = 1440
     watch.full_clean()
     watch.save()
     audit(

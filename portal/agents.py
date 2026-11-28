@@ -423,6 +423,8 @@ def _apply_full_inventory_metadata(device, data, row):
         for key, value in data.items()
         if key not in {"schema", "report_id", "sequence", "observed_at", "gaps"}
     }
+    if data["scope"] == MACOS_SCOPE and "macos_updates" in inventory["os"]:
+        inventory["os"] = {key: value for key, value in inventory["os"].items() if key != "macos_updates"}
     for key in ("components", "applications"):
         if inventory.get(key):
             inventory[key] = sorted(inventory[key], key=lambda item: item["key"])
@@ -662,6 +664,10 @@ def process_one(device_id, report_id):
                 from .windows_updates import merge_os
 
                 device.os = merge_os(device.os, data["os"], row.observed_at)
+            elif data["os"]["id"] == "macos":
+                from .macos_updates import merge_os as merge_macos_os
+
+                device.os = merge_macos_os(device.os, data["os"])
             else:
                 device.os = data["os"]
             runtime = {s["name"]: s for s in device.services}

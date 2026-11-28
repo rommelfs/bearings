@@ -203,3 +203,26 @@ func TestMacUnresolvedBundlesDoNotMaskReadFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestMacUpdateEvidenceRequiresRecognizableOutput(t *testing.T) {
+	raw := "Software Update Tool\nFinding available software\n* Label: macOS Example 15.4-24E1\n Title: macOS Example, Version: 15.4, Size: 123K, Recommended: YES"
+	apple, err := appleUpdateItems(raw)
+	if err != nil || len(apple) != 1 || apple[0].Available != "15.4" {
+		t.Fatalf("unexpected Apple evidence: %v %v", apple, err)
+	}
+	if items, err := appleUpdateItems("No new software available."); err != nil || len(items) != 0 {
+		t.Fatalf("unexpected Apple empty result: %v %v", items, err)
+	}
+	for _, incomplete := range []string{"", "Finding available software", "* Label: interrupted", raw + "\nNo new software available."} {
+		if _, err := appleUpdateItems(incomplete); err == nil {
+			t.Fatalf("accepted incomplete or contradictory output: %q", incomplete)
+		}
+	}
+	brew, err := brewUpdateItems([]byte(`{"formulae":[{"name":"python@3.13","installed_versions":["3.13.0"],"current_version":"3.13.1"}],"casks":[]}`), "")
+	if err != nil || len(brew) != 1 || brew[0].Installed != "3.13.0" || brew[0].Available != "3.13.1" {
+		t.Fatalf("unexpected Homebrew evidence: %v %v", brew, err)
+	}
+	if _, err := brewUpdateItems([]byte(`{"casks":[]}`), ""); err == nil {
+		t.Fatal("absence of formulae result was treated as success")
+	}
+}

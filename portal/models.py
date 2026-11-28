@@ -475,6 +475,16 @@ class ProductWatch(models.Model):
     product = models.OneToOneField(Product, on_delete=models.CASCADE, related_name="watch")
     vendor = models.CharField(max_length=120)
     product_key = models.CharField(max_length=120)
+    version_profile = models.CharField(
+        max_length=16,
+        choices=[
+            ("", "Default vendor rules"),
+            ("numeric", "Dotted numeric releases"),
+            ("numeric_v", "Dotted numeric releases with optional v prefix"),
+        ],
+        default="",
+        blank=True,
+    )
     source_url = models.URLField(max_length=250)
     enabled = models.BooleanField(default=True)
     interval_minutes = models.PositiveIntegerField(default=60)

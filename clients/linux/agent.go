@@ -196,13 +196,16 @@ func flush(s *store) error {
 			macCoverage = 1
 			if headers.Get("Bearings-MacOS-App-Observations") == "1" {
 				macCoverage = 2
+				if headers.Get("Bearings-MacOS-Updates") == "1" {
+					macCoverage = 3
+				}
 			}
 		}
 		if err != nil {
 			// A legacy receiver cannot admit the new format. Only automatic observations use it.
 			if status == http.StatusForbidden &&
 				((!supportsChecks && (pending.Check || pending.Extended)) ||
-					(macCoverage == 0 && pending.MacCoverage) || (macCoverage < 2 && pending.MacUnresolved)) {
+					(macCoverage == 0 && pending.MacCoverage) || (macCoverage < 2 && pending.MacUnresolved) || (macCoverage < 3 && pending.MacUpdates)) {
 				if err = s.writeInventoryBaseline(inventoryBaseline{}); err != nil {
 					return err
 				}

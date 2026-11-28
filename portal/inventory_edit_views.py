@@ -149,21 +149,47 @@ def edit_local_asset(request, slug, pk):
     org = organization(request, slug)
     require(can_edit(request.user, org))
     asset = get_object_or_404(org.assets, pk=pk)
-    from .forms import ManualAssetForm
+    from .forms import ManualAssetForm, ObservedAssetClassificationForm
 
-    form = (ManualAssetForm if asset.source.mode == "manual" else LocalAssetForm)(
-        request.POST or None, instance=asset
-    )
+    form_class = LocalAssetForm
+    if not asset.external_id:
+        if asset.source.mode == "manual":
+            form_class = ManualAssetForm
+        elif asset.upstream_data.get("agent_observed_only") is True:
+            form_class = ObservedAssetClassificationForm
+    form = form_class(request.POST or None, instance=asset)
     if request.method == "POST" and form.is_valid():
         with transaction.atomic():
             from .models import InventorySource
 
             InventorySource.objects.select_for_update().get(pk=asset.source_id)
             current = Asset.objects.select_for_update().get(pk=asset.pk, organization=org)
+            if "virtualization_type" in form.Meta.fields:
+                require(
+                    current.source_id == asset.source_id
+                    and not current.external_id
+                    and (
+                        current.source.mode == "manual"
+                        or current.upstream_data.get("agent_observed_only") is True
+                    )
+                )
+            before = (current.kind, current.virtualization_type)
             for field in form.Meta.fields:
                 setattr(current, field, form.cleaned_data[field])
+            fields = [*form.Meta.fields, "updated_at"]
+            if before[0] != current.kind:
+                current.object_type = (
+                    "virtualization.virtualmachine" if current.kind == "vm" else "dcim.device"
+                )
+                fields.append("object_type")
             current.full_clean()
-            current.save(update_fields=[*form.Meta.fields, "updated_at"])
+            current.save(update_fields=fields)
+            if before != (current.kind, current.virtualization_type):
+                from .models import AgentDevice
+
+                AgentDevice.objects.filter(
+                    asset=current, organization=org, source_id=current.source_id
+                ).update(distro_requested=True)
             audit(request.user, org, "asset.context_reviewed", current.pk, fields=list(form.Meta.fields))
         return redirect("asset", slug=slug, pk=asset.pk)
     return render(

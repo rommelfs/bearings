@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from .access import audit
-from . import misp_cves
+from . import apple_cves, misp_cves, vendor_version_profiles
 from .connectors.http import ConnectorError
 from .connectors.vulnerability_lookup import product_records, development_heartbeat
 from .intelligence import digest, snapshot_evidence
@@ -98,6 +98,10 @@ def evaluation_inputs(watch, installation, payload, *, windows=None):
         inputs.append(windows)
     elif misp_cves.is_misp(watch):
         inputs.append(misp_cves.RULE)
+    elif apple_cves.is_macos(watch):
+        inputs.extend((apple_cves.RULE, apple_cves.context(installation)))
+    elif watch.version_profile:
+        inputs.extend(("organization-version-profile/v1", watch.version_profile))
     return inputs
 
 
@@ -123,6 +127,10 @@ def evaluate(watch, installation, payload, *, windows=None):
     if misp_result:
         result, reason = misp_result
         return result, prefix + reason
+    if apple_cves.is_macos(watch):
+        return apple_cves.evaluate(installation, cna, entries, apple_cves.context(installation))
+    if watch.version_profile in vendor_version_profiles.NUMERIC_SCHEMES and not misp_cves.is_misp(watch):
+        return vendor_version_profiles.evaluate(watch.version_profile, installation, entries)
     matches = []
     for item in entries:
         versions = item.get("versions", [])
@@ -198,7 +206,19 @@ def apply_evaluation(watch, installation, record, revision, windows, now, *, fin
                     "result": result,
                     "explanation": explanation,
                     "windows": windows,
-                    "evaluation_rule": misp_cves.RULE if windows is None and misp_cves.is_misp(watch) else "",
+                    "apple": apple_cves.context(installation) if apple_cves.is_macos(watch) else {},
+                    "version_profile": watch.version_profile,
+                    "vendor": watch.vendor,
+                    "product_key": watch.product_key,
+                    "evaluation_rule": (
+                        misp_cves.RULE
+                        if windows is None and misp_cves.is_misp(watch)
+                        else apple_cves.RULE
+                        if windows is None and apple_cves.is_macos(watch)
+                        else f"organization-version-profile/v1:{watch.version_profile}"
+                        if windows is None and watch.version_profile
+                        else ""
+                    ),
                 },
             },
         )
@@ -213,8 +233,8 @@ def apply_evaluation(watch, installation, record, revision, windows, now, *, fin
     return match, changed
 
 
-def reevaluate_retained_misp(watch, seen, now):
-    """Replay only changed inputs for retained, explicitly source-bound MISP evidence."""
+def reevaluate_retained(watch, seen, now):
+    """Replay only changed inputs for retained, explicitly source-bound vendor evidence."""
     from django.db.models import Q
     from .windows_cves import context
 
@@ -246,7 +266,7 @@ def reevaluate_retained_misp(watch, seen, now):
     changed = 0
     for index, finding in enumerate(retained.iterator(chunk_size=100)):
         if index == 10000:
-            raise ConnectorError("Retained MISP evidence exceeds 10000 installation/CVE evaluations")
+            raise ConnectorError("Retained evidence exceeds 10000 installation/CVE evaluations")
         if index % 100 == 0:
             development_heartbeat()
         installation = finding.installation
@@ -283,7 +303,8 @@ def sync_watch(pk, *, due=False):
         seen = set()
         try:
             with transaction.atomic():
-                source, records = product_records(watch)
+                since = now.date() - timedelta(days=180) if apple_cves.is_macos(watch) else None
+                source, records = product_records(watch, since=since) if since else product_records(watch)
                 installations = list(
                     Installation.objects.filter(
                         product=watch.product,
@@ -334,16 +355,18 @@ def sync_watch(pk, *, due=False):
                     "changed": changed,
                     "retained_missing": missing,
                 }
+                if since:
+                    watch.summary["published_or_updated_since"] = since.isoformat()
         except (ConnectorError, ValidationError, ValueError, TypeError, KeyError):
             failed = True
             seen.clear()
             watch.error = ERROR
         else:
             watch.error, watch.last_success = "", timezone.now()
-        if misp_cves.is_misp(watch):
+        if misp_cves.is_misp(watch) or apple_cves.is_macos(watch) or watch.version_profile:
             try:
                 with transaction.atomic():
-                    retained = reevaluate_retained_misp(watch, seen, now)
+                    retained = reevaluate_retained(watch, seen, now)
                 watch.summary = {**watch.summary, "retained_reevaluated": retained}
             except (ConnectorError, ValidationError, ValueError, TypeError, KeyError):
                 failed = True

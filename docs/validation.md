@@ -3125,3 +3125,13 @@ metadata without an identity from malformed app metadata. Server tests verify
 that a completed scan can carry unresolved records and preserve an earlier
 installation as stale, with no automatic product assignment. Older receivers
 receive the compatible partial report while those records are omitted.
+
+## macOS patch review and version profiles
+
+Synthetic tests cover installed and available versions, failed and stale
+checks, Apple CNA same-branch comparison and fixed release, old proof
+invalidation, organization-configured numeric rules, and host classification.
+Public Apple CNA example CVE-2025-24118 confirms the source format, and the
+public index advertises a documented `since` filter. The client has been
+cross-compiled for Intel and Apple Silicon. Running Apple Software Update and
+Homebrew on a real macOS client remains a platform acceptance check.
