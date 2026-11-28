@@ -1,6 +1,6 @@
 # Linux authenticated inventory reference
 
-Status: implemented bounded reference, 19 November 2026. Native Go client (including explicitly configured native binary version probes) under [clients/linux](../../clients/linux/README.md); Django receiver, company management UI, durable reports and bounded worker. This adds no remote shell, patch installation, Windows agent, automatic case closure or public deployment.
+Status: implemented bounded reference, 19 November 2026. Native Go client (including explicitly configured native binary version probes) under [clients/linux](../../clients/linux/README.md); Django receiver, company management UI, durable reports and bounded worker. The client reports observations. Remote shell, patch installation and automatic case closure are outside its scope. See the separate [Windows](windows-agent.md) and [macOS](macos-agent.md) guides.
 
 ## Ownership and access
 

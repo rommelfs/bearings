@@ -2,6 +2,11 @@
 
 This is a native installation for a fresh systemd host/LXC/Incus container, using Ubuntu PostgreSQL 16, Gunicorn 25.3, Nginx and independent workers. It does not run Docker inside the container, the developer bootstrap or synthetic seeds. The supplied first-install helper targets **bearings.circl.lu**. Review the checked-out revision/scripts before executing them as root. This prepares an initial controlled deployment; it is not a production security audit, recovery/throughput SLA or approval to enable all integrations.
 
+This guide uses the CIRCL-operated Luxembourg reference hostnames.
+For a different organization, review the
+[self-hosting configuration](deployment.md) and adapt the environment, proxy
+and any optional ecosystem settings before executing the first-install helper.
+
 ## 1. Source and installation
 
 Run on the new container as root (or prefix administrative commands with sudo). The installer first tests the required systemd mount-namespace sandbox in a transient unit. If LXC/Incus denies it, review the container's nesting/sandbox policy with its host operator; the script stops before package/account/database changes and does not silently remove protections. It also refuses another OS, PID1 without systemd, unexpected existing account/database/environment/proxy state and a checkout outside `/opt/bearings`. It never drops/reset databases or regenerates an existing environment secret.
@@ -10,13 +15,13 @@ Run on the new container as root (or prefix administrative commands with sudo). 
 umask 022
 apt-get update
 apt-get install -y git ca-certificates
-git clone --branch main https://github.com/rommelfs/bearings.git /opt/bearings
+git clone --branch v0.1.0-rc.3 https://github.com/rommelfs/bearings.git /opt/bearings
 cd /opt/bearings
 git rev-parse HEAD
 bash deploy/ubuntu24/install.sh
 ```
 
-Record/review that source revision; the main branch moves. The helper installs Python 3.12, pinned uv, frozen production dependencies, PostgreSQL, Nginx and Certbot. It creates the dedicated non-login `bearings` account/database role/database, root-owned mode-0600 `/etc/bearings/bearings.env` with a newly generated random secret, `/var/lib/bearings` private state and public static/client directories. It runs committed migrations, static collection and deploy checks, prepares both client downloads, then enables web/worker/national services. Dependencies/source remain root-owned; the application can write only its state/runtime directories.
+Record and review the checked-out release revision. The helper installs Python 3.12, pinned uv, frozen production dependencies, PostgreSQL, Nginx and Certbot. It creates the dedicated non-login `bearings` account/database role/database, root-owned mode-0600 `/etc/bearings/bearings.env` with a newly generated random secret, `/var/lib/bearings` private state and public static/client directories. It runs committed migrations, static collection and deploy checks, prepares Linux, Windows and macOS downloads, then enables web/worker/national services. Dependencies/source remain root-owned; the application can write only its state/runtime directories.
 
 PostgreSQL uses the local Unix socket and peer authentication as the dedicated OS/database user. There is no shared/default database password and no public database listener is configured. Do not silently change peer authentication to `trust`. If using a remote database instead, configure a separate scoped role/verified TLS and review the connection/secret setup explicitly.
 

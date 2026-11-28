@@ -14,6 +14,9 @@ Native validation and complete Apple historical coverage remain open.
 The Ubuntu publisher can rebuild only macOS downloads and retains the active
 Linux and Windows release pointers during that operation.
 
+The [features and implementation guide](features.md) indexes shipped capabilities
+and links to the [release installation and upgrade notes](releases/0.1.0-rc.3.md).
+
 ## macOS inventory coverage
 
 Partial macOS reports identify the incomplete source. The client provides a
