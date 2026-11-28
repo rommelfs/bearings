@@ -35,8 +35,9 @@ connection and choose **Save event window**. The default is 30 days, and you can
 request 1–365 days. The filter uses MISP's event modification time. Saving
 queues a new scan with your existing key.
 
-If the selected window exceeds the response or snapshot size limits, Bearings
-tries a shorter window. **My MISP** displays the requested lookback and the
+If a response is too large or slow, Bearings tries smaller pages. If reading
+one event still fails on size or read time, or if the full snapshot exceeds
+its limits, Bearings tries a shorter window. **My MISP** displays the requested lookback and the
 start and end of the last complete window. Use those dates to decide whether
 an event could have been included in indicator research. Bearings reuses
 the shorter window for subsequent refreshes. Save the setting again to

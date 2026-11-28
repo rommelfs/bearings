@@ -7,7 +7,14 @@ import uuid
 from dataclasses import dataclass
 from django.utils.crypto import salted_hmac
 from django.views.decorators.debug import sensitive_variables
-from .http import ConnectorError, ResponseDeadlineExceeded, ResponseTooLarge, approved_base, request_json
+from .http import (
+    ConnectorError,
+    ResponseDeadlineExceeded,
+    ResponseTooLarge,
+    UpstreamReadTimeout,
+    approved_base,
+    request_json,
+)
 
 PAGE_SIZE = 10
 MAX_EVENTS = 500
@@ -21,7 +28,7 @@ class MISPRefreshError(ConnectorError):
 
 
 class MISPRefreshCapacityExceeded(MISPRefreshError):
-    """The selected time window exceeds the bounded local cache."""
+    """The selected time window exceeds the bounded cache or upstream read time."""
 
 
 @dataclass
@@ -30,6 +37,7 @@ class MISPContinuation:
     page_size: int
     binding: str
     complete: bool = False
+    manifest_page_size: int = 50
 
     def state(self):
         return {
@@ -37,7 +45,12 @@ class MISPContinuation:
             "page_size": self.page_size,
             "binding": self.binding,
             "complete": self.complete,
+            "manifest_page_size": self.manifest_page_size,
         }
+
+
+def smaller_page(size):
+    return next(candidate for candidate in PAGE_SIZES if candidate < size and size % candidate == 0)
 
 
 @sensitive_variables()
@@ -62,6 +75,8 @@ def snapshot(source, *, resume=None, resumable=False, window=None):
         )
     except ResponseTooLarge:
         raise MISPRefreshError("MISP account response exceeds the 2 MB limit.") from None
+    except UpstreamReadTimeout:
+        raise MISPRefreshError("MISP account verification timed out.") from None
     user = identity.get("User", {})
     if not isinstance(user, dict) or str(user.get("id")) != str(source.misp_user_id):
         raise ConnectorError("MISP key owner does not match the pinned personal identity")
@@ -91,7 +106,15 @@ def snapshot(source, *, resume=None, resumable=False, window=None):
     resume = resume if resume and resume["binding"] == binding else None
     rows = list(resume["rows"]) if resume else []
     if resume and resume.get("complete"):
-        verify_manifest(base, headers, rows, deadline, window)
+        smaller = verify_manifest(base, headers, rows, deadline, window, resume.get("manifest_page_size", 50))
+        if smaller is not None and resumable:
+            return MISPContinuation(
+                rows, resume["page_size"], binding, complete=True, manifest_page_size=smaller
+            )
+        if smaller is not None:
+            raise MISPRefreshCapacityExceeded(
+                "MISP could not verify the staged events within the refresh time budget."
+            )
         return rows
     size = resume["page_size"] if resume else PAGE_SIZE
     initial_position = (len(rows), size)
@@ -99,35 +122,51 @@ def snapshot(source, *, resume=None, resumable=False, window=None):
     total_bytes = sum(len(json.dumps(event, ensure_ascii=True).encode()) for event in rows)
     last_id = int(rows[-1]["id"]) if rows else 0
 
-    if rows:
-        # Confirm the boundary has not shifted while this source was waiting for its next turn.
-        try:
-            boundary = event_page(base, headers, len(rows) // size, size, deadline, window=window)
-        except ResponseTooLarge:
-            raise MISPRefreshError(
-                "MISP changed the previous page during refresh. The scan will restart."
-            ) from None
-        if boundary != rows[-size:]:
-            raise MISPRefreshError("MISP changed the previous page during refresh. The scan will restart.")
-
+    # Confirm the last collected page before advancing a resumed scan.
+    checking_boundary = bool(rows)
     while True:
         if time.monotonic() >= deadline:
             if resumable and (len(rows), size) != initial_position:
                 return MISPContinuation(rows, size, binding)
-            raise MISPRefreshError("MISP could not complete a page within the refresh time budget.")
+            raise MISPRefreshCapacityExceeded(
+                "MISP could not complete a page within the refresh time budget."
+            )
+        page_number = len(rows) // size + (0 if checking_boundary else 1)
         try:
-            page = event_page(base, headers, len(rows) // size + 1, size, deadline, window=window)
+            page = event_page(base, headers, page_number, size, deadline, window=window)
         except ResponseTooLarge:
+            if checking_boundary:
+                raise MISPRefreshError(
+                    "MISP changed the previous page during refresh. The scan will restart."
+                ) from None
             if size == 1:
                 raise MISPRefreshCapacityExceeded(
                     "The MISP response for one event exceeds the 2 MB limit."
                 ) from None
-            size = next(candidate for candidate in PAGE_SIZES if candidate < size and size % candidate == 0)
+            size = smaller_page(size)
+            continue
+        except UpstreamReadTimeout:
+            if size == 1:
+                raise MISPRefreshCapacityExceeded(
+                    "MISP did not respond in time to a request for one event."
+                ) from None
+            size = smaller_page(size)
             continue
         except ResponseDeadlineExceeded:
             if resumable and (len(rows), size) != initial_position:
                 return MISPContinuation(rows, size, binding)
-            raise MISPRefreshError("MISP could not complete a page within the refresh time budget.") from None
+            if resumable and size > 1:
+                return MISPContinuation(rows, smaller_page(size), binding)
+            raise MISPRefreshCapacityExceeded(
+                "MISP could not complete a page within the refresh time budget."
+            ) from None
+        if checking_boundary:
+            if page != rows[-size:]:
+                raise MISPRefreshError(
+                    "MISP changed the previous page during refresh. The scan will restart."
+                )
+            checking_boundary = False
+            continue
         for event in page:
             native_id = int(event["id"])
             if event["uuid"] in identities or native_id <= last_id:
@@ -175,10 +214,10 @@ def event_page(base, headers, page, size, deadline, *, metadata=False, window=No
 
 
 @sensitive_variables()
-def verify_manifest(base, headers, rows, deadline, window):
+def verify_manifest(base, headers, rows, deadline, window, size):
     """Confirm that staged events are still visible and the ordered revision set is unchanged."""
     expected = [(int(row["id"]), row["uuid"], int(row["timestamp"])) for row in rows]
-    offset, size = 0, 50
+    offset, initial_size = 0, size
     while time.monotonic() < deadline:
         try:
             page = event_page(base, headers, offset // size + 1, size, deadline, metadata=True, window=window)
@@ -187,7 +226,14 @@ def verify_manifest(base, headers, rows, deadline, window):
                 raise MISPRefreshError(
                     "MISP could not verify the staged events within the response limit."
                 ) from None
-            size = next(candidate for candidate in PAGE_SIZES if candidate < size and size % candidate == 0)
+            size = smaller_page(size)
+            continue
+        except UpstreamReadTimeout:
+            if size == 1:
+                raise MISPRefreshCapacityExceeded(
+                    "MISP timed out while verifying the revision of one event."
+                ) from None
+            size = smaller_page(size)
             continue
         except ResponseDeadlineExceeded:
             break
@@ -198,8 +244,12 @@ def verify_manifest(base, headers, rows, deadline, window):
             )
         offset += len(page)
         if len(page) < size:
-            return
-    raise MISPRefreshError("MISP could not verify the staged events within the refresh time budget.")
+            return None
+    if size < initial_size:
+        return size
+    raise MISPRefreshCapacityExceeded(
+        "MISP could not verify the staged events within the refresh time budget."
+    )
 
 
 def validate_event(wrapper):

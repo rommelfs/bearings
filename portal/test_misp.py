@@ -11,7 +11,13 @@ from django.utils import timezone
 from .tests import Fixture
 from .models import MISPInstance, MISPEvent, MISPRefresh, InfrastructureClaim
 from . import misp
-from .connectors.http import ConnectorError, ResponseDeadlineExceeded, ResponseTooLarge
+from .connectors.http import (
+    ConnectorError,
+    ResponseDeadlineExceeded,
+    ResponseTooLarge,
+    UpstreamReadTimeout,
+    request_json,
+)
 from .connectors.misp import snapshot, validate_event
 
 
@@ -161,6 +167,15 @@ def personal_source(**kwargs):
 
 
 class MISPConnectorTests(TestCase):
+    def test_http_read_timeout_is_typed_and_does_not_expose_exception_text(self):
+        import httpx
+
+        with patch("httpx.Client.stream", side_effect=httpx.ReadTimeout("synthetic private diagnostic")):
+            with self.assertRaises(UpstreamReadTimeout) as result:
+                request_json("POST", "https://misp.example.invalid/events/restSearch")
+        self.assertEqual(result.exception.reason_code, "timeout")
+        self.assertNotIn("private", str(result.exception))
+
     def test_bounded_read_search_uses_only_operator_endpoint_and_stops_at_final_page(self):
         source = personal_source(name="MISP", enabled=True)
         row = event_payload()
@@ -338,6 +353,76 @@ class MISPResumableRefreshTests(Fixture):
         self.assertEqual(self.source.cache_observed_at, stage.started_at)
         self.assertGreaterEqual(self.source.last_success, stage.started_at)
         self.assertEqual(self.source.error, "")
+
+    def test_first_page_read_timeout_saves_smaller_size_even_without_any_rows(self):
+        self.interrupt = False
+
+        def upstream(method, url, **kwargs):
+            query = kwargs.get("json", {})
+            if method == "POST" and query["limit"] == 10:
+                self.calls.append((query["page"], query["limit"], query["metadata"]))
+                raise UpstreamReadTimeout("Synthetic read timeout")
+            return self.request(method, url, **kwargs)
+
+        with patch("portal.connectors.misp.request_json", side_effect=upstream):
+            with patch("portal.connectors.misp.time") as clock:
+                clock.monotonic.side_effect = [0, 1, 31]
+                self.assertIsNone(misp.sync_source(self.source.pk))
+            stage = MISPRefresh.objects.get(source=self.source)
+            self.assertEqual(stage.state["page_size"], 5)
+            self.assertEqual(stage.state["rows"], [])
+            self.assertFalse(MISPEvent.objects.exists())
+            self.assertIsNone(misp.sync_source(self.source.pk, due=True))
+            self.assertFalse(MISPEvent.objects.exists())
+            self.assertEqual(misp.sync_source(self.source.pk, due=True), 7)
+
+        self.assertEqual(
+            self.calls,
+            ["identity", (1, 10, False), "identity", (1, 5, False), (2, 5, False), "identity", (1, 50, True)],
+        )
+        self.assertEqual(misp.visible_events(self.analyst).count(), 7)
+
+    def test_read_timeout_even_at_one_event_queues_shorter_window(self):
+        self.source.lookback_days = 30
+        self.source.save(update_fields=["lookback_days"])
+
+        def upstream(method, _url, **kwargs):
+            if method == "GET":
+                return {"User": {"id": "71"}}
+            self.calls.append(kwargs["json"]["limit"])
+            raise UpstreamReadTimeout("Synthetic read timeout")
+
+        with patch("portal.connectors.misp.request_json", side_effect=upstream):
+            self.assertIsNone(misp.sync_source(self.source.pk))
+
+        stage = MISPRefresh.objects.get(source=self.source)
+        self.assertEqual(self.calls, [10, 5, 1])
+        self.assertEqual(stage.state["window"][1] - stage.state["window"][0], 7 * misp.DAY)
+        self.assertFalse(MISPEvent.objects.exists())
+
+    def test_manifest_timeout_retries_from_start_with_smaller_pages_before_publication(self):
+        misp.sync_source(self.source.pk)
+        misp.sync_source(self.source.pk)
+
+        def upstream(method, url, **kwargs):
+            query = kwargs.get("json", {})
+            if method == "POST" and query["metadata"] and query["limit"] == 50:
+                raise UpstreamReadTimeout("Synthetic verification timeout")
+            return self.request(method, url, **kwargs)
+
+        with (
+            patch("portal.connectors.misp.request_json", side_effect=upstream),
+            patch("portal.connectors.misp.time") as clock,
+        ):
+            clock.monotonic.side_effect = [0, 1, 31]
+            self.assertIsNone(misp.sync_source(self.source.pk, due=True))
+
+        stage = MISPRefresh.objects.get(source=self.source)
+        self.assertEqual(stage.state["manifest_page_size"], 10)
+        self.assertTrue(stage.state["complete"])
+        self.assertFalse(MISPEvent.objects.exists())
+        self.assertEqual(misp.sync_source(self.source.pk, due=True), 7)
+        self.assertEqual(self.calls[-1], (1, 10, True))
 
     def test_shrinking_a_later_page_preserves_the_next_offset(self):
         response_rows = [event_payload() for _ in range(12)]

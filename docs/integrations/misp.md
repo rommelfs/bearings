@@ -26,8 +26,9 @@ The pinned [MISP 2.5 OpenAPI](https://github.com/MISP/MISP/blob/7dce1ef58bc16f02
 Background snapshots recheck the pinned native identity with the same key
 before each worker turn. Event search requests verified HTTPS with no
 redirects, order events by native ID and exclude attachments and deleted events.
-A response that exceeds 2 MB is retried at the same offset with fewer results
-per page (ten, five, then one). A window that exceeds the cache limits can be retried with a shorter duration. A remaining one-event size violation gets a specific connection status. The 2 MB response cap, 500-event/20 MB
+A response that exceeds 2 MB or stalls past its read timeout is retried at the
+same offset with fewer results per page (ten, five, then one). The smaller
+page size can be saved before any events have been read. A window that exceeds the cache limits can be retried with a shorter duration. A remaining one-event size violation gets a specific connection status. The 2 MB response cap, 500-event/20 MB
 snapshot limits and per-request timeouts remain in force.
 
 Each worker turn has a 30-second response budget plus a possible bounded in-flight socket wait. On reaching that budget
@@ -51,7 +52,8 @@ company name or contact is uploaded to MISP.
 Personal sources default to a 30-day event-modification window configurable
 from 1 to 365 days. A worker cycle pins the native `event_timestamp` bounds
 for all pages and manifest checks and refuses rows outside them. If the window
-exceeds the response or snapshot size limits, the next turn tries a shorter
+exceeds the response or snapshot size limits, or reading one event times out,
+the next turn tries a shorter
 window from seven days, one day, six hours and one hour, using only durations
 below the current choice. The next scheduled refresh reuses a successful
 shorter duration until the owner saves the requested window again. Operators
