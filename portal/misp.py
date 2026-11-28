@@ -10,8 +10,11 @@ from django.db.models import Q
 from django.utils import timezone
 from .access import audit, is_analyst, require, ANALYST_GROUP
 from .connectors.http import ConnectorError
-from .connectors.misp import snapshot
-from .models import MISPEvent, MISPInstance, Membership
+from .connectors.misp import MISPContinuation, MISPRefreshError, snapshot
+from .models import MISPEvent, MISPInstance, MISPRefresh, Membership
+
+
+REFRESHING = "MISP refresh in progress; waiting for a complete snapshot."
 
 
 def digest(event):
@@ -39,6 +42,7 @@ def endpoint_eligible(source):
 
 
 def ready(source):
+    threshold = timezone.now() - timedelta(minutes=source.max_age_minutes)
     return bool(
         source.enabled
         and source.owner_id
@@ -48,7 +52,8 @@ def ready(source):
         and source.last_success
         and not source.error
         and not source.syncing_until
-        and source.last_success >= timezone.now() - timedelta(minutes=source.max_age_minutes)
+        and source.last_success >= threshold
+        and (source.cache_observed_at or source.last_success) >= threshold
     )
 
 
@@ -92,12 +97,18 @@ def sync_source(pk, *, due=False):
         if (
             due
             and not source.syncing_until
+            and source.error != REFRESHING
             and source.last_attempt
             and source.last_attempt
             > now
             - timedelta(minutes=min(source.refresh_minutes, 5) if source.error else source.refresh_minutes)
         ):
             return None
+        staged = MISPRefresh.objects.filter(source=source).first()
+        if staged and staged.started_at <= now - timedelta(minutes=source.max_age_minutes):
+            staged.delete()
+            staged = None
+        started_at = staged.started_at if staged else now
         source.generation, source.syncing_until, source.last_attempt = (
             generation,
             now + timedelta(minutes=2),
@@ -105,7 +116,7 @@ def sync_source(pk, *, due=False):
         )
         source.save(update_fields=["generation", "syncing_until", "last_attempt"])
     try:
-        rows = snapshot(source)
+        rows = snapshot(source, resume=staged.state if staged else None, resumable=True)
         with transaction.atomic():
             current = MISPInstance.objects.select_for_update().get(pk=pk)
             if (
@@ -119,11 +130,23 @@ def sync_source(pk, *, due=False):
                 or current.misp_user_id != source.misp_user_id
                 or current.organization_id != source.organization_id
                 or current.server_id != source.server_id
+                or current.allow_private != source.allow_private
+                or current.credential_nonce != source.credential_nonce
                 or current.credential_kind != source.credential_kind
                 or current.credential_ciphertext != source.credential_ciphertext
             ):
                 raise ConnectorError("MISP source changed during refresh; snapshot refused")
             current.full_clean()
+            finished_at = timezone.now()
+            if started_at <= finished_at - timedelta(minutes=current.max_age_minutes):
+                raise MISPRefreshError("MISP refresh expired before a complete snapshot was available.")
+            if isinstance(rows, MISPContinuation):
+                MISPRefresh.objects.update_or_create(
+                    source=current, defaults={"started_at": started_at, "state": rows.state()}
+                )
+                current.error, current.syncing_until = REFRESHING, None
+                current.save(update_fields=["error", "syncing_until"])
+                return None
             seen = []
             for payload in rows:
                 key, timestamp, remote_id = payload["uuid"], int(payload["timestamp"]), int(payload["id"])
@@ -137,7 +160,7 @@ def sync_source(pk, *, due=False):
                             ""  # Policy/content changes and reappearance invalidate reader attestations.
                         )
                     event.payload, event.digest, event.info = payload, content_digest, payload["info"]
-                    event.timestamp, event.cached_at, event.available = timestamp, now, True
+                    event.timestamp, event.cached_at, event.available = timestamp, started_at, True
                     event.save()
                 else:
                     event = MISPEvent.objects.create(
@@ -148,21 +171,30 @@ def sync_source(pk, *, due=False):
                         info=payload["info"],
                         payload=payload,
                         digest=content_digest,
-                        cached_at=now,
+                        cached_at=started_at,
                     )
                 seen.append(event.pk)
             current.events.exclude(pk__in=seen).update(available=False, review_digest="")
-            current.last_success, current.error, current.syncing_until = now, "", None
-            current.save(update_fields=["last_success", "error", "syncing_until"])
+            MISPRefresh.objects.filter(source=current).delete()
+            current.last_success, current.cache_observed_at = finished_at, started_at
+            current.error, current.syncing_until = "", None
+            current.save(update_fields=["last_success", "cache_observed_at", "error", "syncing_until"])
             audit(None, None, "misp.cache_refreshed", current.pk, events=len(rows))
         return len(rows)
-    except (ConnectorError, ValidationError):
-        # Retain the previous complete cache but hide it after every uncertain/auth/partial failure.
-        MISPInstance.objects.filter(pk=pk, generation=generation).update(
-            error="MISP refresh failed; previous cache retained but unavailable for research",
-            syncing_until=None,
+    except (ConnectorError, ValidationError) as exc:
+        # Token, upstream bodies and generic exception details never reach the source status.
+        diagnostic = (
+            str(exc)
+            if isinstance(exc, MISPRefreshError)
+            else "MISP refresh failed; previous cache retained but unavailable for research"
         )
-        raise ConnectorError("MISP refresh failed; cached data retained and access suspended") from None
+        with transaction.atomic():
+            updated = MISPInstance.objects.filter(pk=pk, generation=generation).update(
+                error=diagnostic, syncing_until=None
+            )
+            if updated:
+                MISPRefresh.objects.filter(source_id=pk).delete()
+        raise ConnectorError(diagnostic) from None
 
 
 def grant_readers(actor, event_id, readers, note, *, expected_digest):

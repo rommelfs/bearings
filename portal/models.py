@@ -1893,6 +1893,7 @@ class MISPInstance(models.Model):
     max_age_minutes = models.PositiveIntegerField(default=10)
     last_attempt = models.DateTimeField(null=True, blank=True)
     last_success = models.DateTimeField(null=True, blank=True)
+    cache_observed_at = models.DateTimeField(null=True, blank=True, editable=False)
     error = models.CharField(max_length=250, blank=True)
     generation = models.UUIDField(null=True, blank=True, editable=False)
     syncing_until = models.DateTimeField(null=True, blank=True, editable=False)
@@ -1962,6 +1963,14 @@ class MISPInstance(models.Model):
                 name="personal_customer_misp_connection",
             )
         ]
+
+
+class MISPRefresh(models.Model):
+    """Restricted, unpublished pages; owned by the source lock and never served by views."""
+
+    source = models.OneToOneField(MISPInstance, on_delete=models.CASCADE, primary_key=True)
+    started_at = models.DateTimeField(db_index=True)
+    state = models.JSONField(editable=False)
 
 
 class MISPEvent(models.Model):

@@ -10,7 +10,7 @@ from django.views.decorators.debug import sensitive_variables
 from .access import audit, require
 from .connectors.http import ConnectorError, approved_base, request_json
 from .misp_credentials import encrypt, encryption_ready
-from .models import MISPInstance, MISPServer, Membership, Organization, PublicRegistrationBucket
+from .models import MISPInstance, MISPRefresh, MISPServer, Membership, Organization, PublicRegistrationBucket
 
 
 def member(actor, org):
@@ -115,6 +115,7 @@ def connect(actor, org, server, token):
         source.error = "Personal key connected; awaiting a complete refresh using this key"
         source.full_clean()
         source.save()
+        MISPRefresh.objects.filter(source=source).delete()
         audit(actor, org, "misp.customer_connected", source.pk)
         return source
 
@@ -143,4 +144,5 @@ def disconnect(actor, source_id):
             "error",
         ]
     )
+    MISPRefresh.objects.filter(source=source).delete()
     audit(actor, source.organization, "misp.customer_disconnected", source.pk)

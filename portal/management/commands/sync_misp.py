@@ -2,9 +2,10 @@ from pathlib import Path
 from datetime import timedelta
 from django.utils import timezone
 from django.core.management.base import BaseCommand, CommandError
+from django.db.models import F
 from portal.connectors.http import ConnectorError
-from portal.misp import sync_source
-from portal.models import MISPInstance
+from portal.misp import REFRESHING, sync_source
+from portal.models import MISPInstance, MISPRefresh
 
 
 class Command(BaseCommand):
@@ -20,7 +21,16 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         if not 1 <= options["limit"] <= 10:
             raise CommandError("Use a source limit of 1–10")
-        sources = MISPInstance.objects.order_by("last_attempt", "pk")
+        expired = list(
+            MISPRefresh.objects.filter(started_at__lt=timezone.now() - timedelta(hours=1))
+            .order_by("started_at")
+            .values_list("pk", flat=True)[:10]
+        )
+        if expired:
+            MISPRefresh.objects.filter(
+                pk__in=expired, started_at__lt=timezone.now() - timedelta(hours=1)
+            ).delete()
+        sources = MISPInstance.objects.order_by(F("last_attempt").asc(nulls_first=True), "pk")
         if options["source"]:
             sources = sources.filter(pk__in=options["source"])
             if sources.count() != len(set(options["source"])):
@@ -35,6 +45,7 @@ class Command(BaseCommand):
             if (
                 options["due"]
                 and not source.syncing_until
+                and source.error != REFRESHING
                 and source.last_attempt
                 and source.last_attempt
                 > now

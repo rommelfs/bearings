@@ -16,3 +16,13 @@ From an event, **Research current verified IP / domain assignments** searches on
 Use **Connect / replace my personal key** to rotate a key for the same MISP user. To switch native accounts, disconnect first, then connect the new key. Old cached data is retained but unavailable and is not reassigned to the new identity. Disconnect removes the active stored key and hides events; revoke the native key in MISP separately if needed.
 
 Permission changes in MISP become effective in the cache on refresh/expiry: by default five-minute refresh and ten-minute maximum age. Failed/stale caches are unavailable, and an empty list does not prove that no threats exist. There is never a fallback to a CIRCL key. The read pilot is bounded to 500 events/20 MB; larger datasets need a separate operating/scalability plan. Upstream permission/version acceptance still needs the actual service and customer account.
+
+
+## If the first refresh takes longer or fails
+
+**MISP intelligence** shows the last complete refresh and the current
+connection status. A long refresh can continue in the background over several
+worker turns. Wait for **Last complete refresh** to show a time before
+researching events. If a response for one event still exceeds 2 MB, or the
+whole visible snapshot exceeds 500 events or 20 MB, check the connection with
+your MISP operator. The source does not publish an incomplete list.
