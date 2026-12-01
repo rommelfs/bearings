@@ -8,6 +8,16 @@ from .software_releases import MAX_AGE, display_url
 from .vendor_version_profiles import numeric
 
 
+UPDATE_FILTERS = {
+    "": "All software",
+    "device_updates": "Update reported by device",
+    "catalog_newer": "Newer version in catalog",
+    "device_clear": "No update reported by device",
+    "catalog_current": "No newer version in catalog",
+    "unknown": "Update status unknown",
+}
+
+
 def watch_coverage(watch):
     if not watch:
         return (
@@ -53,9 +63,10 @@ def release_status(installation, source, mac_checks):
         ):
             from .windows_updates import presentation
 
-            windows = presentation(device)
+            backlog = presentation(device).get("backlog", {})
             return {
-                "label": windows.get("backlog", {}).get("label", "Windows update backlog unknown"),
+                "label": backlog.get("label", "Windows update backlog unknown"),
+                "bucket": backlog.get("bucket", "unknown"),
                 "asset_anchor": "windows-update",
             }
         if component.manager == "mac-app":
@@ -74,6 +85,9 @@ def release_status(installation, source, mac_checks):
                         if apple["current"]
                         else "Apple update status unavailable"
                     ),
+                    "bucket": ("device_updates" if apple["items"] else "device_clear")
+                    if apple["current"]
+                    else "unknown",
                     "checked_at": apple["checked_at"] if apple["current"] else None,
                     "asset_anchor": "macos-updates",
                 }
@@ -93,6 +107,9 @@ def release_status(installation, source, mac_checks):
                         if homebrew["current"]
                         else "Homebrew update status unavailable"
                     ),
+                    "bucket": ("device_updates" if items else "device_clear")
+                    if homebrew["current"]
+                    else "unknown",
                     "version": ", ".join(sorted({item["available"] for item in items})),
                     "version_label": "Update candidate",
                     "checked_at": homebrew["checked_at"] if homebrew["current"] else None,
@@ -100,7 +117,7 @@ def release_status(installation, source, mac_checks):
                     "homebrew_identity": component.package_source.get("tap") or "Tap not recorded",
                 }
 
-    if installation.distro_package:
+    if installation.product.identifier.startswith(("pkg:deb/", "pkg:rpm/")):
         return {"label": "Check the host package repositories for available updates"}
     if not source or not source.adapter:
         if installation.product.identifier.startswith("pkg:generic/macos-receipt/"):
@@ -124,20 +141,35 @@ def release_status(installation, source, mac_checks):
         return {
             **status,
             "label": "Newer version published",
+            "bucket": "catalog_newer",
             "detail": "Check the app or its installation channel for the update.",
         }
     if published == installed:
-        return {**status, "label": "Installed version matches this catalog"}
-    return {**status, "label": "Installed version is newer than this catalog"}
+        return {**status, "label": "Installed version matches this catalog", "bucket": "catalog_current"}
+    return {**status, "label": "Installed version is newer than this catalog", "bucket": "catalog_current"}
+
+
+def release_sources(identifiers):
+    return {
+        source.identifier: source
+        for source in SoftwareReleaseSource.objects.filter(identifier__in=identifiers)
+    }
+
+
+def filter_updates(installations, bucket):
+    sources = release_sources(installations.order_by().values("product__identifier").distinct())
+    mac_checks = {}
+    matches = [
+        item.pk
+        for item in installations.iterator(chunk_size=200)
+        if release_status(item, sources.get(item.product.identifier), mac_checks).get("bucket", "unknown")
+        == bucket
+    ]
+    return installations.filter(pk__in=matches)
 
 
 def decorate(installations):
-    sources = {
-        source.identifier: source
-        for source in SoftwareReleaseSource.objects.filter(
-            identifier__in={item.product.identifier for item in installations}
-        )
-    }
+    sources = release_sources({item.product.identifier for item in installations})
     mac_checks = {}
     for item in installations:
         item.update_status = release_status(item, sources.get(item.product.identifier), mac_checks)

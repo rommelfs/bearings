@@ -83,6 +83,36 @@ class SoftwareReleaseTests(Fixture):
             self.assertNotContains(response, "0 recorded CVE review")
             self.assertNotContains(response, "0 visible CVE review")
 
+    def test_host_update_filter_matches_the_complete_inventory_before_pagination(self):
+        self.release.version = "v6.0"
+        self.release.checked_at = timezone.now()
+        self.release.save(update_fields=["version", "checked_at"])
+        self.product.name = "Zulu 86Box"
+        self.product.save(update_fields=["name"])
+        for index in range(30):
+            product = Product.objects.create(
+                organization=self.a, name=f"Alpha {index}", identifier=f"pkg:generic/example/{index}"
+            )
+            Installation.objects.create(asset=self.asset, product=product, version="1.0")
+        current = Installation.objects.create(asset=self.asset, product=self.product, version="6.0")
+        self.login(self.reader)
+        url = self.url("asset", pk=self.asset.pk)
+        response = self.client.get(url)
+        self.assertNotContains(response, "Zulu 86Box")
+        self.assertIn("asset;dur=", response["Server-Timing"])
+        response = self.client.get(url, {"software_q": "86box", "software_update": "catalog_newer"})
+        self.assertEqual(list(response.context["software_page"].object_list), [self.installation])
+        response = self.client.get(url, {"software_update": "catalog_current"})
+        self.assertEqual(list(response.context["software_page"].object_list), [current])
+        response = self.client.get(url, {"software_update": "unknown"})
+        self.assertContains(response, "software_update=unknown")
+        self.assertEqual(response.context["software_page"].paginator.count, 30)
+        self.release.error = True
+        self.release.save(update_fields=["error"])
+        response = self.client.get(url, {"software_update": "catalog_current"})
+        self.assertContains(response, "No installed software matches these filters.")
+        self.assertEqual(self.client.get(url, {"software_update": "invalid"}).status_code, 400)
+
     def test_store_requires_the_exact_bundle_and_listing_and_github_requires_a_stable_release(self):
         store = SoftwareReleaseSource.objects.get(locator="1569813296")
         response = {

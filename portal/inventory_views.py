@@ -55,6 +55,7 @@ from .models import (
     Installation,
 )
 from .presentation import ACTIVE_REVIEWS, decorate_finding, severity_first
+from . import software_checks
 
 logger = logging.getLogger(__name__)
 
@@ -356,6 +357,17 @@ def detail(request, slug):
 @analyst_read_snapshot
 @read_snapshot()
 def asset_detail(request, slug, pk):
+    started = perf_counter()
+    with overview_queries() as database:
+        response = _asset_detail(request, slug, pk)
+    response["Server-Timing"] = (
+        f"asset;dur={(perf_counter() - started) * 1000:.1f}, "
+        f"database;dur={database.seconds * 1000:.1f}, dbmax;dur={database.slowest * 1000:.1f}"
+    )
+    return response
+
+
+def _asset_detail(request, slug, pk):
     from .remediation import notification_access_blocker
 
     org = organization(request, slug)
@@ -392,14 +404,17 @@ def asset_detail(request, slug, pk):
         software = software.filter(
             Q(product__name__icontains=software_query) | Q(product__identifier__icontains=software_query)
         )
-    software_page = Paginator(software, 100).get_page(request.GET.get("software_page"))
+    update_filter = request.GET.get("software_update", "")
+    if update_filter not in software_checks.UPDATE_FILTERS:
+        return HttpResponseBadRequest("Unsupported software update filter.")
+    if update_filter:
+        software = software_checks.filter_updates(software, update_filter)
+    software_page = Paginator(software, 25).get_page(request.GET.get("software_page"))
     from .distro_display import decorate_installations
 
     software_page.object_list = list(software_page.object_list)
     decorate_installations(request.user, software_page.object_list)
-    from .software_checks import decorate as decorate_checks
-
-    decorate_checks(software_page.object_list)
+    software_checks.decorate(software_page.object_list)
     from .inventory_status import synchronization_status
 
     agent_device = (
@@ -454,6 +469,8 @@ def asset_detail(request, slug, pk):
             ).get_page(request.GET.get("address_page")),
             "software_page": software_page,
             "software_query": software_query,
+            "software_update_filter": update_filter,
+            "software_update_filters": software_checks.UPDATE_FILTERS.items(),
             "agent_device": agent_device,
             "sync_status": synchronization_status(asset, agent_device),
             "windows_update": windows_update,

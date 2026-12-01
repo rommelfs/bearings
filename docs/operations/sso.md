@@ -57,6 +57,26 @@ uv run python manage.py link_oidc_identity --actor existing-platform-admin --use
 
 Revocation leaves a disabled binding; the lab bootstrap preserves it. A later explicit relink rotates the binding generation, so old Bearings sessions cannot become valid again. Bearings checks the binding/account on each request and enforces an absolute configured SSO session lifetime, default 30 minutes. Local account deactivation and membership changes apply through the existing authorization rules. IdP-side revocation without backchannel notifications takes effect at reauthentication; automatic account synchronization is not implemented.
 
+### Session continuity during updates
+
+Bearings stores browser sessions in its application database. A normal web
+worker restart with the same database, hostname and Django signing key
+preserves a still-valid session. The absolute OIDC lifetime continues to run
+during an update. Use the same `/etc/bearings/bearings.env` during code upgrades.
+
+To inspect the deployment's session policy without printing any secrets:
+
+```sh
+cd /opt/bearings
+./deploy/ubuntu24/manage.py shell -c 'from django.conf import settings; print("SSO enabled:", settings.SSO_ENABLED); print("SSO maximum seconds:", settings.SSO_SESSION_SECONDS); print("Session engine:", settings.SESSION_ENGINE)'
+```
+
+If a freshly issued session is lost across a short restart, compare the
+deployment's database, signing key source, cookie settings, and public hostname
+before and after the upgrade. Inspect the browser's redirect chain to
+distinguish a Bearings sign-in page from a credential prompt at the identity
+provider. Do not copy cookies or callback query strings into a support report.
+
 For an independently operated NetBox, configure its supported OIDC backend, a distinct client and explicit local permission/identity mapping through its operator. The bundled example uses the same approved backend module, an issuer+subject-derived `UserSocialAuth` UID and a pipeline without user creation, email association, role claims or token persistence. Its read permissions and existing account/permission changes are preserved on restart. Bindings can be disabled in their local metadata or the account disabled; NetBox uses its own session policy with a 30-minute verification limit. Production NetBox versions/extensions require separate compatibility and revocation acceptance.
 
 ## Sign-out, MFA and recovery boundaries

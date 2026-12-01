@@ -106,6 +106,12 @@ class MacPatchReviewTests(Fixture):
         self.assertContains(page, 'href="#macos-updates"')
         self.assertContains(page, "15.7.3")
         self.assertContains(page, "python@3.12")
+        url = self.url("asset", pk=self.asset.pk)
+        filtered = self.client.get(url, {"software_update": "device_updates"})
+        self.assertEqual(
+            {item.product.name for item in filtered.context["software_page"]},
+            {"macOS", "python@3.12"},
+        )
         self.relax()
         failed = deepcopy(evidence)
         failed["checked_at"] = timezone.now().isoformat()
@@ -117,6 +123,13 @@ class MacPatchReviewTests(Fixture):
         self.assertContains(page, "Current update availability is unknown")
         self.assertContains(page, "Last successful observation")
         self.assertContains(page, "15.7.3")
+        filtered = self.client.get(url, {"software_update": "device_updates"})
+        self.assertEqual(
+            {item.product.name for item in filtered.context["software_page"]},
+            {"python@3.12"},
+        )
+        filtered = self.client.get(url, {"software_update": "unknown"})
+        self.assertIn("macOS", {item.product.name for item in filtered.context["software_page"]})
 
     def test_observed_mac_lxc_classification_can_be_corrected_without_reenrollment(self):
         self.asset.kind = "vm"

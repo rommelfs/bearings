@@ -19,6 +19,9 @@ software identities and recorded versions, with unavailable identities withheld.
 Hostnames, IP addresses, user details, installation paths and CVE findings are
 outside the export.
 
+Use **Update status** on the host's **Installed software** list to filter across
+all pages. Device results and public catalog comparisons have separate filters.
+Unknown includes software without a current, comparable update observation.
 Each installation shows an update or a release status independently of CVE
 coverage. Apple and Homebrew formula observations come from its device.
 Public GitHub releases, App Store listings and Homebrew cask catalog versions

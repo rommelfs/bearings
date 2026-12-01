@@ -159,10 +159,12 @@ def backlog_summary(receipt):
             "detail": detail,
             "attention": True,
             "entries": evidence["updates"][:3] if not historical else [],
+            "bucket": "unknown" if historical else "device_updates",
         }
     if current and not historical and pending["status"] == "ok":
         return {
             "label": "No pending entries in the Windows cache",
+            "bucket": "device_clear",
             "detail": "Coverage is limited to the update entries reported by Windows.",
             "attention": False,
         }

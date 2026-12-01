@@ -23,9 +23,13 @@ from .review_queue import (
 )
 
 # A current affected-version match still needs attention after a workflow closure.
-AFFECTED_CVE = Q(record__external_id__iregex=CVE_ID) & (current_affected() | SAVED_AFFECTED)
+CVE_RECORD = Q(record__external_id__iregex=CVE_ID)
+SAVED_OPEN_WORK = Q(status__in=[*ACTIVE_REVIEWS, "accepted_risk"])
+MANUAL_AFFECTED_CVE = CVE_RECORD & SAVED_AFFECTED
+MANUAL_ASSESSMENT = SAVED_OPEN_WORK & ~Q(analyst_applicability="not_affected") & ~MANUAL_AFFECTED_CVE
+AFFECTED_CVE = CVE_RECORD & (current_affected() | SAVED_AFFECTED)
 OPEN_WORK = (
-    Q(status__in=[*ACTIVE_REVIEWS, "accepted_risk"])
+    SAVED_OPEN_WORK
     | current_affected()
     | Q(discovery__review_required=True)
     | Q(distro_match__review_required=True)
