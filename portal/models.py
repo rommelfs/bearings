@@ -471,6 +471,45 @@ class Product(models.Model):
         ]
 
 
+class SoftwareReleaseSource(models.Model):
+    """Operator-reviewed exact software identity and a cached public release observation."""
+
+    identifier = models.CharField(max_length=255, unique=True)
+    adapter = models.CharField(
+        max_length=12,
+        blank=True,
+        choices=[
+            ("github", "GitHub releases"),
+            ("cask", "Homebrew cask catalog"),
+            ("store", "Mac App Store"),
+        ],
+    )
+    locator = models.CharField(max_length=150, blank=True)
+    cve_vendor = models.CharField(max_length=120, blank=True)
+    cve_product = models.CharField(max_length=120, blank=True)
+    cve_profile = models.CharField(
+        max_length=16,
+        blank=True,
+        choices=[
+            ("numeric", "Dotted numeric releases"),
+            ("numeric_v", "Dotted numeric releases with optional v prefix"),
+        ],
+    )
+    enabled = models.BooleanField(default=True)
+    version = models.CharField(max_length=120, blank=True, editable=False)
+    last_attempt = models.DateTimeField(null=True, editable=False)
+    checked_at = models.DateTimeField(null=True, editable=False)
+    error = models.BooleanField(default=False, editable=False)
+
+    def __str__(self):
+        return self.identifier
+
+    def clean(self):
+        from .software_releases import validate_source
+
+        validate_source(self)
+
+
 class ProductWatch(models.Model):
     product = models.OneToOneField(Product, on_delete=models.CASCADE, related_name="watch")
     vendor = models.CharField(max_length=120)

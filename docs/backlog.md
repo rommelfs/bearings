@@ -17,6 +17,15 @@ Linux and Windows release pointers during that operation.
 The [features and implementation guide](features.md) indexes shipped capabilities
 and links to the [release installation and upgrade notes](releases/0.1.0-rc.3.md).
 
+## Installed software update coverage
+
+The [software ledger](user-guide/software-coverage.md#share-an-inventory-or-review-an-update)
+now exports a complete scoped host inventory and shows update evidence per
+installation. Operators can review and bulk import exact product mappings into
+the shared [release source catalog](operations/software-release-sources.md).
+App Store installation provenance, Homebrew cask installation receipts and
+broader automatic catalog identity correlation remain follow-ups.
+
 ## Machine vulnerability status
 
 The [machine vulnerability card](user-guide/asset-triage.md#read-a-machines-vulnerability-status)

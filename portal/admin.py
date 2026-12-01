@@ -21,6 +21,7 @@ from .models import (
     MOSPSource,
     FlowIntelInstance,
     UbuntuCVEStatus,
+    SoftwareReleaseSource,
     DistroKernelRevision,
 )
 
@@ -381,6 +382,26 @@ class RegistrationAdmin(PlatformAdmin):
     @admin.display(description="Service mail")
     def mail_status(self, obj):
         return format_html('<a href="{}">Service mail status & local outbox →</a>', reverse("service-mail"))
+
+
+@admin.register(SoftwareReleaseSource)
+class SoftwareReleaseSourceAdmin(PlatformAdmin):
+    list_display = ["identifier", "adapter", "locator", "enabled", "version", "checked_at", "error"]
+    search_fields = ["identifier", "locator", "cve_vendor", "cve_product"]
+
+    def save_model(self, request, obj, form, change):
+        with transaction.atomic():
+            if change:
+                current = SoftwareReleaseSource.objects.select_for_update().get(pk=obj.pk)
+                fields = ["identifier", "adapter", "locator", "enabled"]
+                if any(getattr(current, field) != getattr(obj, field) for field in fields):
+                    obj.version, obj.checked_at, obj.last_attempt, obj.error = "", None, None, False
+                else:
+                    obj.version, obj.checked_at = current.version, current.checked_at
+                    obj.last_attempt, obj.error = current.last_attempt, current.error
+            obj.full_clean()
+            super().save_model(request, obj, form, change)
+            audit(request.user, None, "software_release.source_configured", obj.pk)
 
 
 @admin.register(MISPInstance)
