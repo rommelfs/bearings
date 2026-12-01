@@ -1,0 +1,30 @@
+{% load ui_cve %}
+<section id="findings">
+  <details{% if page %} open{% endif %}>
+    <summary>Saved vulnerability review evidence{% if evidence_count %} · {{ evidence_count }} records{% endif %}</summary>
+    {% if evidence_count %}
+    <p>Includes past decisions and records with unknown applicability. Several records can refer to the same CVE.</p>
+    {% if page %}
+    {% for finding in page %}
+    <article>
+      <div class="row">
+        <h3><a href="{% url 'intelligence' org.slug %}?asset={{ asset.pk }}&amp;state=all&amp;finding={{ finding.pk }}#finding-{{ finding.pk }}">{{ finding.record.external_id }} · {{ finding.source_summary.title }}</a> {% cve_lookup finding.record.external_id %}</h3>
+        {% include "portal/severity.html" %}
+      </div>
+      <p>{{ finding.installation.product.name }} · Installed version {{ finding.installation.version|default:"unknown" }} · Analyst assessment {{ finding.analyst_applicability }} · Workflow {{ finding.get_status_display }}</p>
+      <a href="{% url 'intelligence' org.slug %}?asset={{ asset.pk }}&amp;state=all&amp;finding={{ finding.pk }}#assessment-{{ finding.pk }}">Evidence, consequences &amp; review →</a>
+    </article>
+    {% endfor %}
+    <nav aria-label="Saved review pages">
+      {% if page.has_previous %}<a href="{% querystring evidence='1' page=page.previous_page_number %}#findings">Previous</a>{% endif %}
+      <span>Page {{ page.number }} / {{ page.paginator.num_pages }}</span>
+      {% if page.has_next %}<a href="{% querystring evidence='1' page=page.next_page_number %}#findings">Next</a>{% endif %}
+    </nav>
+    {% else %}
+    <a href="{% querystring evidence='1' page=None %}#findings">Browse saved review records →</a>
+    {% endif %}
+    {% else %}
+    <p>No visible review records for this asset.</p>
+    {% endif %}
+  </details>
+</section>

@@ -17,6 +17,13 @@ Linux and Windows release pointers during that operation.
 The [features and implementation guide](features.md) indexes shipped capabilities
 and links to the [release installation and upgrade notes](releases/0.1.0-rc.3.md).
 
+## Machine vulnerability status
+
+The [machine vulnerability card](user-guide/asset-triage.md#read-a-machines-vulnerability-status)
+uses a shared evidence classifier for all machine types. It links distinct CVEs
+with affected evidence and separates applicability review from the retained
+evidence list, which loads on request.
+
 ## macOS inventory coverage
 
 Partial macOS reports identify the incomplete source. The client provides a

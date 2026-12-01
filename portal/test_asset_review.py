@@ -301,7 +301,8 @@ class AssetReviewTests(Fixture):
         page = self.client.get(self.url("asset", pk=self.asset.pk))
         self.assertContains(page, "192.0.2.25")
         self.assertNotContains(page, "CVE-2026-70571")
-        self.assertEqual(page.context["page"].paginator.count, 0)
+        self.assertEqual(page.context["evidence_count"], 0)
+        self.assertIsNone(page.context["page"])
         self.login(self.analyst)
         self.assertContains(self.client.get(reverse("home")), "CVE-2026-70571")
         self.a.operator_visibility = False
@@ -412,7 +413,7 @@ class CompanyFindingOrderTests(Fixture):
         self.assertEqual(company.context["finding_summary"]["total"], 6)
         self.assertNotContains(company, "CVE-2026-")
         for name, kwargs in [("asset", {"pk": self.asset.pk}), ("intelligence", {})]:
-            response = self.client.get(self.url(name, **kwargs))
+            response = self.client.get(self.url(name, **kwargs), {"evidence": "1"} if name == "asset" else {})
             self.assertEqual([f.pk for f in response.context["page"]], expected)
 
     def test_sorting_applies_before_pagination_and_preserves_evidence_visibility(self):
@@ -422,9 +423,56 @@ class CompanyFindingOrderTests(Fixture):
             self.add_review(i)
         self.login(self.reader)
         for name, kwargs in [("asset", {"pk": self.asset.pk}), ("intelligence", {})]:
-            response = self.client.get(self.url(name, **kwargs))
+            response = self.client.get(self.url(name, **kwargs), {"evidence": "1"} if name == "asset" else {})
             self.assertEqual(response.context["page"][0].pk, critical.pk)
             self.assertEqual(response.context["page"].paginator.count, 31)
             self.assertNotIn(restricted.pk, [f.pk for f in response.context["page"]])
-            second = self.client.get(self.url(name, **kwargs), {"page": 2})
+            second = self.client.get(
+                self.url(name, **kwargs), {"page": 2, **({"evidence": "1"} if name == "asset" else {})}
+            )
             self.assertEqual(len(second.context["page"]), 6)
+
+    def test_asset_separates_affected_cves_and_applicability_from_saved_records(self):
+        unknown = self.add_review(1, 9.8)
+        affected = self.add_review(2, 6.5)
+        affected.analyst_applicability = "affected"
+        affected.save(update_fields=["analyst_applicability"])
+        from .models import Finding
+
+        Finding.objects.create(
+            organization=affected.organization,
+            installation=affected.installation,
+            record=affected.record,
+            rule="synthetic-second-review",
+            analyst_applicability="affected",
+        )
+        self.add_review(3, 10.0, shareable=False)
+        self.login(self.reader)
+        url = self.url("asset", pk=self.asset.pk)
+        for kind in ("server", "vm", "desktop", "laptop", "appliance"):
+            with self.subTest(kind=kind):
+                self.asset.kind = kind
+                self.asset.save(update_fields=["kind"])
+                page = self.client.get(url)
+                self.assertContains(page, "1 CVE with affected evidence")
+                self.assertContains(page, "Saved vulnerability review evidence · 3 records")
+                self.assertContains(page, "state=affected")
+                self.assertContains(page, "state=assessment")
+                self.assertNotContains(page, unknown.record.external_id)
+                self.assertIsNone(page.context["page"])
+
+        evidence = self.client.get(url, {"evidence": "1"})
+        self.assertContains(evidence, unknown.record.external_id)
+        self.assertContains(evidence, f"Installed version {self.installation.version}")
+        for state, expected, excluded in (
+            ("affected", affected, unknown),
+            ("assessment", unknown, affected),
+        ):
+            result = self.client.get(self.url("intelligence"), {"asset": self.asset.pk, "state": state})
+            self.assertContains(result, expected.record.external_id)
+            self.assertNotContains(result, excluded.record.external_id)
+
+        Finding.objects.filter(record=affected.record).update(analyst_applicability="unassessed")
+        response = self.client.get(url)
+        self.assertContains(response, "No affected CVEs established")
+        self.assertNotContains(response, "Review affected CVEs and fixes")

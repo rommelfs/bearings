@@ -102,6 +102,8 @@ class MacPatchReviewTests(Fixture):
         first_change = self.device.inventory_changed_at
         self.login(self.admin)
         page = self.client.get(self.url("asset", pk=self.asset.pk))
+        self.assertContains(page, "2 available updates reported")
+        self.assertContains(page, 'href="#macos-updates"')
         self.assertContains(page, "15.7.3")
         self.assertContains(page, "python@3.12")
         self.relax()

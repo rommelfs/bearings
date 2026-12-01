@@ -40,9 +40,11 @@ NEEDS_ATTENTION = (
     | CONFLICTING
     | RECHECK_DISCOVERY
 )
+APPLICABILITY_TO_ASSESS = NEEDS_ATTENTION & ~AFFECTED_CVE
 REVIEW_SCOPES = (
     ("attention", "Needs attention"),
     ("affected", "Affected CVEs only"),
+    ("assessment", "Applicability to assess"),
     ("action", "Version matches and reviews"),
     ("unresolved", "Vendor clarification"),
     ("pending", "Awaiting evaluation"),
@@ -59,6 +61,8 @@ def scoped_work(findings, scope):
     findings = classified(findings)
     if scope == "attention":
         return findings.filter(NEEDS_ATTENTION)
+    if scope == "assessment":
+        return findings.filter(APPLICABILITY_TO_ASSESS)
     if scope == "affected":
         # Both branches of AFFECTED_CVE already need attention, including
         # current package matches that conflict with a saved decision.

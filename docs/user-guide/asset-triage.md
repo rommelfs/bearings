@@ -1,5 +1,27 @@
 # Locate the machine and assess the evidence
 
+## Read a machine's vulnerability status
+
+The **Vulnerabilities** card is shared by Linux, Windows, macOS and manually
+managed machines. **Review affected CVEs and fixes** shows distinct CVEs with
+current affected-version evidence or a saved affected assessment. Verify the
+matched component and any documented fix before deciding what to deploy.
+**Review applicability** lists outstanding reviews without that affected
+evidence. The source CVSS score is the severity of the CVE itself.
+
+**No affected CVEs established** means the available records have not
+established an affected case. **No open vulnerabilities in checked scope**
+requires complete positive coverage in the supported Linux package checks.
+The **Updates** card reports update availability separately from CVE
+applicability. Apple and Homebrew signals reflect the latest current observations
+from each source.
+
+Open **Saved vulnerability review evidence** and choose **Browse saved review
+records** to load the retained list. It includes earlier decisions and
+unresolved records and can contain multiple entries for one CVE. Each entry
+shows the linked inventory version and opens its evaluation notes.
+
+
 The start page's **Vulnerability review** queue places source severity next to the affected inventory asset. Critical, High, Medium, Low, None and Unknown have distinct labels, contrast-tested colors and filter counts. Critical/High cards have a strong colored edge; Unknown uses a neutral dashed edge and explicitly says **Score missing**. A missing score does not establish low risk. Color is supplemented by text, a CVSS version and a numeric score when supported.
 
 Source severity determines the first sort key, followed by local asset criticality and latest evaluation. This is a technical review order, not a calculated organizational risk ranking. Severity filters and counts apply across the complete authorized active-review set before pagination. Search matches CVE, inventory name, organization, software, team and the imported address/location context. Search and severity selection remain applied across pages. Closed/accepted records remain accessible in their workspaces.

@@ -15,6 +15,9 @@
     {% for name, state in finding.software_preview %}{{ name }}{% if state == 'cleared' and not finding.evidence_conflict and not finding.discovery_recheck %} (fixed or not affected){% elif state == 'pending' %} (awaiting evaluation){% elif state == 'unresolved' %} (vendor clarification needed){% elif state == 'vendor_no_fix' %} (no Ubuntu fix published){% elif state == 'vendor_triage' %} (awaiting Ubuntu evaluation){% endif %}{% if not forloop.last %}, {% endif %}{% empty %}{{ finding.installation.product.name }}{% endfor %}
     {% if finding.more_software %} · {{ finding.more_software }} more{% endif %}
   </p>
+  {% if assessment_scope == "assessment" %}
+  <p><strong>Applicability still to assess.</strong> Review the installed component and the vendor's affected-version rule.{% if finding.evidence_count == 1 %} Recorded version: {{ finding.installation.version|default:"unknown" }}.{% endif %}</p>
+  {% endif %}
   {% include "portal/_discovery_version.html" %}
   {% if finding.update_preview %}
   {% include "portal/_update_targets.html" with targets=finding.update_preview only %}
@@ -26,7 +29,7 @@
       {% if finding.conflicting_assessments %}<span class="badge warning">Different saved assessments</span>{% endif %}
     </div>
     <div class="review-card-actions">
-      {% if finding.remediation_url %}<a class="button primary" href="{{ finding.remediation_url }}">Notify about this CVE →</a>{% endif %}
+      {% if finding.remediation_url and assessment_scope != "assessment" %}<a class="button primary" href="{{ finding.remediation_url }}">Notify about this CVE →</a>{% endif %}
       <a class="button primary" href="{{ case_url }}">View software &amp; evidence ({{ finding.evidence_count }}) →</a>
     </div>
   </div>
