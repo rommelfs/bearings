@@ -13,6 +13,8 @@ from .review_work import (
     AFFECTED_CVE,
     APPLICABILITY_TO_ASSESS,
     CONFLICTING,
+    MANUAL_AFFECTED_CVE,
+    MANUAL_ASSESSMENT,
     positive_package_coverage,
     verified_fix_progress,
 )
@@ -40,14 +42,18 @@ def macos_update_summary(groups):
 def attention_for(user, asset, device, findings, windows_update, macos_updates):
     if not device and asset.kind not in MACHINE_KINDS:
         return {}
-    findings = classified(findings, assets=[asset.pk])
+    has_package_evidence = findings.filter(distro_match__isnull=False).exists()
+    has_automatic_evidence = has_package_evidence or findings.filter(discovery__isnull=False).exists()
+    if has_automatic_evidence:
+        findings = classified(findings, assets=[asset.pk], package_evidence=has_package_evidence)
     reviews = findings.order_by()
+    affected_cve = AFFECTED_CVE if has_automatic_evidence else MANUAL_AFFECTED_CVE
+    assessment = APPLICABILITY_TO_ASSESS if has_automatic_evidence else MANUAL_ASSESSMENT
     windows = bool(device and device.os.get("id") == "windows")
     counts = {
         "total": Count("pk"),
-        "affected_cves": Count(Upper("record__external_id"), filter=AFFECTED_CVE, distinct=True),
-        "assessment": Count("pk", filter=APPLICABILITY_TO_ASSESS),
-        "conflicts": Count("pk", filter=AFFECTED_CVE & CONFLICTING),
+        "affected_cves": Count(Upper("record__external_id"), filter=affected_cve, distinct=True),
+        "assessment": Count("pk", filter=assessment),
         "saved": Count("pk", filter=SAVED_AFFECTED),
     }
     linux_evaluable = (
@@ -61,7 +67,9 @@ def attention_for(user, asset, device, findings, windows_update, macos_updates):
         and device.distro_checked_at >= device.last_observed_at
         and current(device)
     )
-    if linux_evaluable:
+    if has_automatic_evidence:
+        counts["conflicts"] = Count("pk", filter=AFFECTED_CVE & CONFLICTING)
+    if linux_evaluable and has_package_evidence:
         affected = Q(distro_match__component__device_id=device.pk) & CURRENT_AFFECTED
         reviews = reviews.annotate(vendor_fix=HasVendorFix(F("distro_match__vendor_fix_inputs")))
         counts.update(
@@ -69,7 +77,7 @@ def attention_for(user, asset, device, findings, windows_update, macos_updates):
             fixes=Count("installation_id", filter=affected & Q(vendor_fix=True), distinct=True),
             fixed_evidence=Count("pk", filter=Q(distro_match__queue_proof__verdict="fixed")),
         )
-    result = reviews.aggregate(**counts)
+    result = {"conflicts": 0, **reviews.aggregate(**counts)}
     if windows:
         updates = windows_update.get("backlog") or {
             "label": "Windows update backlog unknown",

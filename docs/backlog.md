@@ -29,7 +29,10 @@ the shared [release source catalog](operations/software-release-sources.md).
 App Store installation provenance, Homebrew cask installation receipts and
 broader automatic catalog identity correlation remain follow-ups. The inventory
 distinguishes published versions from device update candidates and only displays
-review-count links when visible CVE reviews exist.
+review-count links when visible CVE reviews exist. Host update filters apply
+before pagination. The asset page reports request and database timings, and
+its review summary skips the package-proof query when there are no linked
+package findings.
 
 ## Machine vulnerability status
 

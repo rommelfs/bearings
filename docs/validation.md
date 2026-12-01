@@ -3135,3 +3135,15 @@ Public Apple CNA example CVE-2025-24118 confirms the source format, and the
 public index advertises a documented `since` filter. The client has been
 cross-compiled for Intel and Apple Silicon. Running Apple Software Update and
 Homebrew on a real macOS client remains a platform acceptance check.
+
+### Asset software rendering and filter
+
+Five authenticated Django requests against a local PostgreSQL fixture with
+573 installed software rows and 6,000 synthetic review records rendered in
+1,056–1,537 ms before the change and 596–658 ms after it. The filtered
+request completed in 672–731 ms after the review-summary optimization. HTML
+shrank from 83,819 bytes to about 41 KB with 25 rows per page. The asset
+page uses transaction-local JIT suppression and skips automatic proof
+queries when the visible review set contains only manual records. A fixed
+join planning limit regressed this workload and was removed. These measurements include Django
+HTML rendering without browser, network or production infrastructure time.
