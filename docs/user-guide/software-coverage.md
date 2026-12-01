@@ -22,8 +22,12 @@ outside the export.
 Each installation shows an update or a release status independently of CVE
 coverage. Apple and Homebrew formula observations come from its device.
 Public GitHub releases, App Store listings and Homebrew cask catalog versions
-show a published version for that source. Installation channel, compatibility
-and host update availability can still need review. Distribution packages
+show a published version for that source. The public listing can match, lead,
+or lag the installed version. A newer listing directs the operator to the app
+or installation channel to verify availability. App Store comparisons use the
+US store and do not infer the device's installation channel. Rows without an
+automatic CVE check report that gap, and a review-count link is shown only when
+visible reviews exist. Distribution packages
 continue to use their existing vendor advisory evaluation and local repository
 guidance. See [release source operations](../operations/software-release-sources.md).
 

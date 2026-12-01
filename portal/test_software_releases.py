@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.management import call_command, CommandError
+from django.utils import timezone
 
 from .connectors.http import ConnectorError
 from .discovery import evaluate
@@ -40,8 +41,8 @@ class SoftwareReleaseTests(Fixture):
             self.url("software-coverage") + f"?asset={self.asset.pk}",
         ):
             response = self.client.get(url)
-            self.assertContains(response, "Newer release published")
-            self.assertContains(response, "Source version v6.0")
+            self.assertContains(response, "Newer version published")
+            self.assertContains(response, "Published version v6.0")
         self.release.last_attempt = None
         self.release.save(update_fields=["last_attempt"])
         with patch("portal.software_releases.version_from_source", side_effect=ConnectorError("test")):
@@ -50,7 +51,37 @@ class SoftwareReleaseTests(Fixture):
         self.assertEqual(self.release.version, "v6.0")
         page = self.client.get(self.url("asset", pk=self.asset.pk))
         self.assertContains(page, "Current release information unavailable")
-        self.assertNotContains(page, "Newer release published")
+        self.assertNotContains(page, "Newer version published")
+
+    def test_public_catalog_and_cve_coverage_explain_each_independent_status(self):
+        store = SoftwareReleaseSource.objects.get(locator="1569813296")
+        store.version = "8.12.46"
+        store.checked_at = timezone.now()
+        store.save(update_fields=["version", "checked_at"])
+        app = Product.objects.create(
+            organization=self.a, name="Safari extension", identifier=store.identifier
+        )
+        Installation.objects.create(asset=self.asset, product=app, version="8.12.46")
+        Installation.objects.create(asset=self.asset, product=app, version="8.12.47")
+        receipt = Product.objects.create(
+            organization=self.a,
+            name="Package installer",
+            identifier="pkg:generic/macos-receipt/com.example.app",
+        )
+        Installation.objects.create(asset=self.asset, product=receipt, version="8.12.46")
+        self.login(self.reader)
+        for url in (
+            self.url("asset", pk=self.asset.pk),
+            self.url("software-coverage") + f"?asset={self.asset.pk}",
+        ):
+            response = self.client.get(url)
+            self.assertContains(response, "Installed version matches this catalog")
+            self.assertContains(response, "Installed version is newer than this catalog")
+            self.assertContains(response, "Apple App Store (US)")
+            self.assertContains(response, "No automatic CVE check configured")
+            self.assertContains(response, "Check the installed app for updates.")
+            self.assertNotContains(response, "0 recorded CVE review")
+            self.assertNotContains(response, "0 visible CVE review")
 
     def test_store_requires_the_exact_bundle_and_listing_and_github_requires_a_stable_release(self):
         store = SoftwareReleaseSource.objects.get(locator="1569813296")

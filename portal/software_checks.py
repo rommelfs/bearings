@@ -11,8 +11,8 @@ from .vendor_version_profiles import numeric
 def watch_coverage(watch):
     if not watch:
         return (
-            "Product mapping missing",
-            "Choose the exact product once to enable CVE checks for its installations.",
+            "No automatic CVE check configured",
+            "A CVE catalog identity is needed for this product.",
         )
     if not watch.enabled:
         return "Automatic checks paused", "The saved product watch is explicitly disabled."
@@ -23,7 +23,7 @@ def watch_coverage(watch):
         )
     if watch.summary.get("cves") == 0:
         return "No advisories returned by the source", "The configured catalog may have incomplete coverage."
-    return "CVE source checked", "Open the evaluated versions and any unresolved vendor conditions."
+    return "CVE catalog refreshed", "Open the evaluation for this installed version."
 
 
 def release_status(installation, source, mac_checks):
@@ -94,6 +94,7 @@ def release_status(installation, source, mac_checks):
                         else "Homebrew update status unavailable"
                     ),
                     "version": ", ".join(sorted({item["available"] for item in items})),
+                    "version_label": "Update candidate",
                     "checked_at": homebrew["checked_at"] if homebrew["current"] else None,
                     "asset_anchor": "macos-updates",
                     "homebrew_identity": component.package_source.get("tap") or "Tap not recorded",
@@ -102,10 +103,16 @@ def release_status(installation, source, mac_checks):
     if installation.distro_package:
         return {"label": "Check the host package repositories for available updates"}
     if not source or not source.adapter:
-        return {"label": "No verified update source for this product"}
+        if installation.product.identifier.startswith("pkg:generic/macos-receipt/"):
+            return {"label": "Installer receipt", "detail": "Check the installed app for updates."}
+        return {"label": "Update status unknown", "detail": "No verified update source for this product."}
     if not source.enabled:
         return {"label": "Release source paused"}
-    status = {"source": source.get_adapter_display(), "url": display_url(source)}
+    status = {
+        "source": "Apple App Store (US)" if source.adapter == "store" else source.get_adapter_display(),
+        "url": display_url(source),
+        "version_label": "Published version",
+    }
     if not source.checked_at or source.error or source.checked_at < timezone.now() - MAX_AGE:
         return {**status, "label": "Current release information unavailable"}
     installed = numeric(installation.version, allow_v=True)
@@ -113,12 +120,15 @@ def release_status(installation, source, mac_checks):
     status.update(version=source.version, checked_at=source.checked_at)
     if installed is None or published is None or installation.edition or installation.build:
         return {**status, "label": "Release available for comparison; version or variant needs review"}
-    return {
-        **status,
-        "label": "Newer release published"
-        if published > installed
-        else "No newer release reported by this source",
-    }
+    if published > installed:
+        return {
+            **status,
+            "label": "Newer version published",
+            "detail": "Check the app or its installation channel for the update.",
+        }
+    if published == installed:
+        return {**status, "label": "Installed version matches this catalog"}
+    return {**status, "label": "Installed version is newer than this catalog"}
 
 
 def decorate(installations):
@@ -131,4 +141,8 @@ def decorate(installations):
     mac_checks = {}
     for item in installations:
         item.update_status = release_status(item, sources.get(item.product.identifier), mac_checks)
-        item.cve_watch_status = watch_coverage(getattr(item.product, "watch", None))
+        watch = getattr(item.product, "watch", None)
+        if watch is None and item.product.identifier.startswith("pkg:generic/macos-receipt/"):
+            item.cve_watch_status = ("Installer receipt", "Use the installed app to assess vulnerabilities.")
+        else:
+            item.cve_watch_status = watch_coverage(watch)

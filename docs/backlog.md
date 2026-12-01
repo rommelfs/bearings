@@ -27,7 +27,9 @@ now exports a complete scoped host inventory and shows update evidence per
 installation. Operators can review and bulk import exact product mappings into
 the shared [release source catalog](operations/software-release-sources.md).
 App Store installation provenance, Homebrew cask installation receipts and
-broader automatic catalog identity correlation remain follow-ups.
+broader automatic catalog identity correlation remain follow-ups. The inventory
+distinguishes published versions from device update candidates and only displays
+review-count links when visible CVE reviews exist.
 
 ## Machine vulnerability status
 
