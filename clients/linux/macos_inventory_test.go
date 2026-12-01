@@ -6,6 +6,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,6 +55,71 @@ func TestMacInventoryBundleAndReceipt(t *testing.T) {
 	write(cellar, "python@3.12/3.12.1/INSTALL_RECEIPT.json", "{}")
 	if err := scanHomebrew(cellar, seen); err != nil || len(seen) != 3 {
 		t.Fatalf("wrong Homebrew observation: %v %+v", err, seen)
+	}
+}
+
+func TestHomebrewReceiptProvenance(t *testing.T) {
+	cellar := t.TempDir()
+	cases := map[string]string{
+		"1.2.3_4": `{"source":{"tap":"homebrew/core","tap_git_head":"1234567890123456789012345678901234567890","path":"/private/path"}}`,
+		"1.2.4":   `{"source":{"tap":"other/tools"}}`,
+		"1.2.5":   `{"source":{"tap":"https://example.org/private"}}`,
+		"1.2.6":   `{"source":`,
+	}
+	for version, body := range cases {
+		dir := filepath.Join(cellar, "formula", version)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "INSTALL_RECEIPT.json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := map[string]component{}
+	if err := scanHomebrew(cellar, seen); err != nil || len(seen) != len(cases) {
+		t.Fatalf("inventory failed: %v, %v", err, seen)
+	}
+	for _, item := range seen {
+		source := item.Homebrew
+		switch item.Version {
+		case "1.2.3_4":
+			if source == nil || source.Tap != "homebrew/core" || source.TapRevision != "1234567890123456789012345678901234567890" {
+				t.Fatalf("wrong core receipt source: %+v", source)
+			}
+		case "1.2.4":
+			if source == nil || source.Tap != "other/tools" || source.TapRevision != "" {
+				t.Fatalf("wrong other tap source: %+v", source)
+			}
+		default:
+			if source != nil {
+				t.Fatalf("unexpected source: %+v", source)
+			}
+		}
+
+		legacy := report{Scope: macScope, Complete: true, Components: []component{item}}
+		legacy.applyCoverageCapabilities(inventoryBaseline{MacCoverage: 3})
+		if legacy.Components[0].Homebrew != nil || legacy.Components[0].Version != item.Version {
+			t.Fatalf("legacy receiver must retain inventory without source: %+v", legacy)
+		}
+		modern := report{Scope: macScope, Complete: true, Components: []component{item}}
+		modern.applyCoverageCapabilities(inventoryBaseline{MacCoverage: 4})
+		if modern.Components[0].Homebrew != source {
+			t.Fatalf("new receiver must retain source: %+v", modern)
+		}
+	}
+}
+
+func TestHomebrewProvenancePreservesInventoryAtReportLimit(t *testing.T) {
+	item := macComponent("brew:formula:"+strings.Repeat("a", 64), "formula", "1.2.3")
+	item.Homebrew = &homebrewSource{Tap: "homebrew/core", TapRevision: strings.Repeat("b", 40)}
+	snapshot := report{Scope: macScope, Complete: true}
+	for range 4800 {
+		snapshot.Components = append(snapshot.Components, item)
+	}
+	snapshot.applyCoverageCapabilities(inventoryBaseline{MacCoverage: 4})
+	raw, err := snapshot.inventoryFingerprint()
+	if err != nil || raw == "" || len(snapshot.Components) != 4800 || snapshot.Components[0].Homebrew != nil {
+		t.Fatalf("optional provenance must not displace inventory: %v", err)
 	}
 }
 

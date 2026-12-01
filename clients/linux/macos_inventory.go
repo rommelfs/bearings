@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -33,6 +34,8 @@ const maxPlist = 1024 * 1024
 
 var bundleID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 var formulaName = regexp.MustCompile(`^[a-z0-9][a-z0-9+._@-]{0,127}$`)
+var homebrewTap = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}/[a-z0-9][a-z0-9_.-]{0,62}$`)
+var homebrewTapRevision = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var macVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 var macBuild = regexp.MustCompile(`^[0-9]{1,4}[A-Z][0-9]{1,10}[a-z]?$`)
 var plistKeys = map[string]bool{
@@ -328,7 +331,8 @@ func scanHomebrew(path string, seen map[string]component) error {
 				continue
 			}
 			dir := filepath.Join(name, version.Name())
-			receipt, err := root.Lstat(filepath.Join(dir, "INSTALL_RECEIPT.json"))
+			receiptPath := filepath.Join(dir, "INSTALL_RECEIPT.json")
+			receipt, err := root.Lstat(receiptPath)
 			if os.IsNotExist(err) {
 				continue
 			}
@@ -336,13 +340,49 @@ func scanHomebrew(path string, seen map[string]component) error {
 				return errors.New("cannot verify the Homebrew installation receipt")
 			}
 			key := "brew:" + name + ":" + digest([]byte(filepath.Join(path, dir)))
-			seen[key] = macComponent(key, name, version.Name())
+			item := macComponent(key, name, version.Name())
+			item.Homebrew = readHomebrewSource(root, receiptPath)
+			seen[key] = item
 			if len(seen) > 5000 {
 				return errors.New("macOS inventory exceeds the server observation limit")
 			}
 		}
 	}
 	return nil
+}
+
+// A receipt can establish the recorded tap without exposing paths, repository
+// URLs, or the rest of the receipt. An older or still readable but malformed
+// receipt leaves source provenance unknown while preserving the keg observation.
+func readHomebrewSource(root *os.Root, path string) *homebrewSource {
+	const maxReceiptSize = 128 * 1024
+	file, err := root.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxReceiptSize {
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxReceiptSize+1))
+	if err != nil || len(raw) > maxReceiptSize {
+		return nil
+	}
+	var receipt struct {
+		Source struct {
+			Tap         string `json:"tap"`
+			TapRevision string `json:"tap_git_head"`
+		} `json:"source"`
+	}
+	if json.Unmarshal(raw, &receipt) != nil || !homebrewTap.MatchString(receipt.Source.Tap) {
+		return nil
+	}
+	source := &homebrewSource{Tap: receipt.Source.Tap}
+	if homebrewTapRevision.MatchString(receipt.Source.TapRevision) {
+		source.TapRevision = receipt.Source.TapRevision
+	}
+	return source
 }
 
 func readMacDirectory(root *os.Root, dir string) ([]os.DirEntry, error) {

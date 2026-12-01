@@ -7,7 +7,10 @@ Canonical issue/milestone definitions are in [backlog.json](backlog.json). GitHu
 Added six-hour Apple Software Update and local Homebrew formula observations,
 scoped Apple branch/CNA matching, declarative per-organization version
 profiles, and correction of classification on local observed hosts.
-Native validation and complete Apple historical coverage remain open.
+The macOS client reports the tap and optional tap revision recorded in each
+Homebrew keg receipt. Existing inventory identities and older receivers remain
+compatible. A shared Homebrew advisory refresh and package-revision evaluator,
+native validation and complete Apple historical coverage remain open.
 
 ## Independent macOS publication
 

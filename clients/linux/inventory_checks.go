@@ -57,6 +57,8 @@ func (s *store) readInventoryBaseline() (inventoryBaseline, error) {
 			baseline.MacCoverage = 2
 		case "3":
 			baseline.MacCoverage = 3
+		case "4":
+			baseline.MacCoverage = 4
 		}
 	}
 	return baseline, nil
@@ -103,6 +105,17 @@ func (r *report) applyCoverageCapabilities(baseline inventoryBaseline) {
 			if r.Gaps != nil && !slices.Contains(*r.Gaps, "macos-applications") {
 				*r.Gaps = append(*r.Gaps, "macos-applications")
 			}
+		}
+	}
+	homebrewSupported := baseline.MacCoverage >= 4
+	if homebrewSupported && slices.ContainsFunc(r.Components, func(c component) bool { return c.Homebrew != nil }) {
+		raw, err := json.Marshal(r)
+		// Leave room for the sequence assigned when the snapshot enters the outbox.
+		homebrewSupported = err == nil && len(raw) <= maxBody-24
+	}
+	if !homebrewSupported {
+		for i := range r.Components {
+			r.Components[i].Homebrew = nil
 		}
 	}
 	if !r.Complete && baseline.MacCoverage == 0 {
@@ -156,6 +169,7 @@ type pendingObservation struct {
 	MacCoverage   bool
 	MacUnresolved bool
 	MacUpdates    bool
+	MacHomebrew   bool
 	Fingerprint   string
 }
 
@@ -178,6 +192,7 @@ func readPendingObservation(raw []byte) (pendingObservation, error) {
 		}
 		item := pendingObservation{
 			ReportID: r.ReportID, Sequence: r.Sequence, Extended: r.Gaps != nil, MacUpdates: r.OS.MacUpdates != nil,
+			MacHomebrew: slices.ContainsFunc(r.Components, func(c component) bool { return c.Homebrew != nil }),
 			MacCoverage: r.Scope == macScope && !r.Complete && r.Gaps != nil,
 			MacUnresolved: r.Scope == macScope && slices.ContainsFunc(r.Components, func(c component) bool {
 				return unresolvedMacBundle(c.Key)

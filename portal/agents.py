@@ -565,7 +565,9 @@ def process_one(device_id, report_id):
                 for field in ("name", "manager", "architecture", "version"):
                     setattr(c, field, value[field])
                 c.binary = value.get("binary", {})
-                c.package_source = value.get("source", {})
+                c.package_source = (
+                    value.get("homebrew", {}) if c.manager == MACOS_MANAGER else value.get("source", {})
+                )
                 c.package_identity = package_inventory.identity(c, data["os"])
                 if (
                     c.installation_id

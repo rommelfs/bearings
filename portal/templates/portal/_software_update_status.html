@@ -1,6 +1,7 @@
 {% load ui_time %}
 {% with update=installation.update_status %}
 <strong>{{ update.label|default:"Update evidence unavailable" }}</strong>
+{% if update.homebrew_identity %}<br>Homebrew receipt · {{ update.homebrew_identity }}{% endif %}
 {% if update.version %}<br>Source version {{ update.version }}{% endif %}
 {% if update.url %}<br><a href="{{ update.url }}">{{ update.source }} source ↗</a>{% endif %}
 {% if update.asset_anchor %}<br><a href="{% url 'asset' org.slug installation.asset_id %}#{{ update.asset_anchor }}">Open host update evidence →</a>{% endif %}

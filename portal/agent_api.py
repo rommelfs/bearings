@@ -189,6 +189,7 @@ def reports(request):
         response["Bearings-MacOS-Coverage"] = "1"
         response["Bearings-MacOS-App-Observations"] = "1"
         response["Bearings-MacOS-Updates"] = "1"
+        response["Bearings-MacOS-Homebrew-Source"] = "1"
         return response
     except OverflowError:
         response = private(JsonResponse({"error": "Device backlog full; retry later"}, status=429))
@@ -212,6 +213,7 @@ def reports(request):
         response["Bearings-MacOS-Coverage"] = "1"
         response["Bearings-MacOS-App-Observations"] = "1"
         response["Bearings-MacOS-Updates"] = "1"
+        response["Bearings-MacOS-Homebrew-Source"] = "1"
         return response
     except OperationalError:
         return private(JsonResponse({"error": "Temporarily unavailable"}, status=503))

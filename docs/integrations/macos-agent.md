@@ -253,3 +253,17 @@ connectivity to the server. If a transmission is interrupted, retry after
 connectivity returns. Administrators may also request uninstall on the device
 in **Client inventory observations**. The next automated run acknowledges
 retirement and removes the local installation.
+
+### Homebrew formula provenance
+
+A current compatible server accepts the tap name and optional recorded tap Git
+revision from each locally observed Homebrew keg's installation receipt. The
+client retains the full installed keg version including any package revision.
+Old clients and receipts without usable source metadata remain valid inventory
+and have unknown tap provenance. The negotiated capability allows a new client
+to continue sending inventories to older servers. If provenance would exceed the
+report size limit, the client retains the keg observations and omits the
+optional tap metadata. Local receipt paths, URLs, and raw contents are excluded from reports. Tap metadata stays in Bearings and
+is excluded from the managed NetBox inventory export. The tap describes what the
+device recorded. Advisory applicability still requires source-specific rules
+for the installed formula and revision.
