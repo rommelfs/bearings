@@ -21,6 +21,7 @@ MACOS_SCOPE = "macos-machine"
 MACOS_MANAGER = "mac-app"
 COMPACT_SCOPES = {"system-packages", MACOS_SCOPE}
 COMPLETE_SCOPES = COMPACT_SCOPES | {"windows-machine"}
+HOMEBREW_TAP = r"[a-z0-9][a-z0-9_-]{0,62}/[a-z0-9][a-z0-9_.-]{0,62}"
 MACOS_ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
 MACOS_COMPONENT = re.compile(
     rf"mac-app:(?:os|(?:unidentified|directory):[0-9a-f]{{64}}|receipt:{MACOS_ID}|bundle:{MACOS_ID}:[0-9a-f]{{64}}|"
@@ -402,8 +403,20 @@ def report_data(data):
             managers.add(c["manager"])
             continue
         if macos:
-            exact(c, ("key", "manager", "name", "version", "architecture"))
+            exact(c, ("key", "manager", "name", "version", "architecture"), ("homebrew",))
             text(c["key"], 255, MACOS_COMPONENT)
+            if "homebrew" in c:
+                if (
+                    not c["key"].startswith("mac-app:brew:")
+                    or c["key"].split(":")[2] != c["name"]
+                    or not c["version"]
+                ):
+                    raise ValueError("Homebrew provenance requires the corresponding installed keg")
+                source = c["homebrew"]
+                exact(source, ("tap",), ("tap_revision",))
+                text(source["tap"], 127, HOMEBREW_TAP)
+                if "tap_revision" in source:
+                    text(source["tap_revision"], 40, r"[0-9a-f]{40}")
             text(c["name"], 128)
             if c["version"] != "":
                 text(c["version"], 120)

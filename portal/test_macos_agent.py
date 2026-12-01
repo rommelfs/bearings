@@ -56,6 +56,46 @@ class MacOSAgentTests(Fixture):
             "version": version,
         }
 
+    def test_homebrew_tap_is_retained_without_changing_installation_identity(self):
+        self.enroll()
+        first = self.mac_report()
+        first["components"][-1]["version"] = "3.12.1_2"
+        self.assertEqual(self.send(first).status_code, 202)
+        agents.process_pending()
+        component = self.device.components.get(key__startswith="mac-app:brew:")
+        self.assertEqual(component.package_source, {})
+        original_installation = component.installation_id
+
+        self.relax()
+        second = self.mac_report(2)
+        formula = second["components"][-1]
+        formula["version"] = "3.12.1_2"
+        formula["homebrew"] = {"tap": "homebrew/core", "tap_revision": "a" * 40}
+        response = self.send(second)
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(response["Bearings-MacOS-Homebrew-Source"], "1")
+        agents.process_pending()
+        component.refresh_from_db()
+        self.device.refresh_from_db()
+        self.assertEqual(component.installation_id, original_installation)
+        self.assertEqual(component.installation.version, "3.12.1_2")
+        self.assertEqual(component.package_source, formula["homebrew"])
+        exported = next(row for row in snapshot(self.device)["software"] if row["key"] == formula["key"])
+        self.assertEqual(exported["package_source"], {})
+
+    def test_homebrew_rejects_unscoped_or_invalid_receipt_metadata(self):
+        report = self.mac_report()
+        report["components"][0]["homebrew"] = {"tap": "homebrew/core"}
+        with self.assertRaises(ValueError):
+            report_data(report)
+        del report["components"][0]["homebrew"]
+        report["components"][-1]["homebrew"] = {"tap": "https://example.test/tap"}
+        with self.assertRaises(ValueError):
+            report_data(report)
+        report["components"][-1]["homebrew"] = {"tap": "homebrew/core", "tap_revision": "latest"}
+        with self.assertRaises(ValueError):
+            report_data(report)
+
     def test_signed_macos_snapshot_projection_and_compact_check(self):
         self.enroll()
         first = self.mac_report()

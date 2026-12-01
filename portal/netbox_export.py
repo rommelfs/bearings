@@ -85,6 +85,8 @@ def snapshot(device):
     for c in components:
         c["observed_at"] = c["observed_at"].isoformat()
         c["last_report_id"] = str(c["last_report_id"])
+        if c["manager"] == "mac-app":
+            c["package_source"] = {}
     result = {
         "schema": "bearings.netbox.inventory.v1",
         "asset_id": str(device.asset_id),

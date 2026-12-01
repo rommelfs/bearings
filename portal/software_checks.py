@@ -96,6 +96,7 @@ def release_status(installation, source, mac_checks):
                     "version": ", ".join(sorted({item["available"] for item in items})),
                     "checked_at": homebrew["checked_at"] if homebrew["current"] else None,
                     "asset_anchor": "macos-updates",
+                    "homebrew_identity": component.package_source.get("tap") or "Tap not recorded",
                 }
 
     if installation.distro_package:

@@ -27,7 +27,13 @@ type packageSource struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
 }
+type homebrewSource struct {
+	Tap         string `json:"tap"`
+	TapRevision string `json:"tap_revision,omitempty"`
+}
+
 type component struct {
+	Homebrew     *homebrewSource   `json:"homebrew,omitempty"`
 	Manifest     *manifestEvidence `json:"manifest,omitempty"`
 	Source       *packageSource    `json:"source,omitempty"`
 	Binary       *binaryEvidence   `json:"binary,omitempty"`
