@@ -405,13 +405,17 @@ def asset_detail(request, slug, pk):
         from .macos_updates import presentation as macos_update_presentation
 
         macos_updates = macos_update_presentation(agent_device)
-    asset_attention = attention_for(request.user, asset, agent_device, findings, windows_update)
-    review_paginator = Paginator(severity_first(findings), 25)
-    if asset_attention:
-        review_paginator.count = asset_attention["reviews"]["total"]
-    page = review_paginator.get_page(request.GET.get("page"))
-    for finding in page:
-        decorate_finding(finding)
+    asset_attention = attention_for(
+        request.user, asset, agent_device, findings, windows_update, macos_updates
+    )
+    evidence_count = asset_attention["reviews"]["total"] if asset_attention else findings.count()
+    page = None
+    if evidence_count and (request.GET.get("evidence") == "1" or "page" in request.GET):
+        review_paginator = Paginator(severity_first(findings), 25)
+        review_paginator.count = evidence_count
+        page = review_paginator.get_page(request.GET.get("page"))
+        for finding in page:
+            decorate_finding(finding)
     return render(
         request,
         "portal/asset.html",
@@ -440,6 +444,7 @@ def asset_detail(request, slug, pk):
             "windows_update": windows_update,
             "macos_updates": macos_updates,
             "asset_attention": asset_attention,
+            "evidence_count": evidence_count,
             "page": page,
             "editable": can_edit(request.user, org),
         },
