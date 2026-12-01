@@ -134,6 +134,9 @@ def decorate(user, installations):
 
     safe = [i for i in installations if i.coverage_integrity and i.coverage_component_integrity]
     decorate_installations(user, safe)
+    from .software_checks import decorate as decorate_checks
+
+    decorate_checks(safe)
     scope = visible_findings_for(user).filter(
         installation_id__in=[i.pk for i in safe],
         organization_id=F("installation__asset__organization_id"),
@@ -236,20 +239,11 @@ def decorate(user, installations):
                 continue
         watch = getattr(i.product, "watch", None)
         if not watch:
-            i.coverage_reason = "No explicit automatic product mapping is configured. A product name alone cannot establish applicability."
+            i.coverage_label, i.coverage_reason = i.cve_watch_status
             continue
         i.coverage_mapping = f"{watch.vendor}/{watch.product_key}"
-        if not watch.enabled:
-            i.coverage_label, i.coverage_reason = (
-                "Automatic checks paused",
-                "The saved product watch is explicitly disabled.",
-            )
-            continue
-        if watch.requested or watch.stale or not watch.last_attempt:
-            i.coverage_label, i.coverage_reason = (
-                "Current evaluation unavailable",
-                "The product source needs a complete successful refresh or has stale/failed results.",
-            )
+        if not watch.enabled or watch.requested or watch.stale or not watch.last_attempt:
+            i.coverage_label, i.coverage_reason = i.cve_watch_status
             continue
         for match in matches[i.pk]:
             finding, record = match.finding, match.finding.record
@@ -271,6 +265,7 @@ def decorate(user, installations):
                     "label": {
                         "potential": "Affected-version rule matched; assess local applicability",
                         "unknown": "Vendor conditions unresolved",
+                        "not_affected": "Vendor rule marks this version unaffected",
                     }.get(match.result, "Recorded decision requires review")
                     if current
                     else "Historical inputs; reevaluation required",
@@ -296,6 +291,8 @@ def decorate(user, installations):
             i.coverage_label = (
                 "Affected-version rule matched — assess local applicability"
                 if any(e["result"] == "potential" for e in i.coverage_evidence)
+                else "Evaluated examples outside the affected range"
+                if all(e["result"] == "not_affected" for e in i.coverage_evidence)
                 else "Vendor conditions unresolved"
             )
             i.coverage_reason = "Inspect the sampled rules and all reviews. Unsupported conditions and unlisted advisories remain coverage gaps. Saved analyst decisions are shown separately."

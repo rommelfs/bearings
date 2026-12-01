@@ -372,7 +372,19 @@ def asset_detail(request, slug, pk):
     )
     software = (
         asset.installations.filter(product__organization=org)
-        .select_related("product", "agent_component__device")
+        .select_related(
+            "asset",
+            "product__watch",
+            "agent_component__device__source",
+            "agent_component__device__organization",
+            "agent_component__device__asset",
+        )
+        .defer(
+            "asset__upstream_data",
+            "agent_component__device__reported_network",
+            "agent_component__device__services",
+            "agent_component__device__asset__upstream_data",
+        )
         .order_by("product__name", "pk")
     )
     software_query = request.GET.get("software_q", "")[:128].strip()
@@ -385,6 +397,9 @@ def asset_detail(request, slug, pk):
 
     software_page.object_list = list(software_page.object_list)
     decorate_installations(request.user, software_page.object_list)
+    from .software_checks import decorate as decorate_checks
+
+    decorate_checks(software_page.object_list)
     from .inventory_status import synchronization_status
 
     agent_device = (

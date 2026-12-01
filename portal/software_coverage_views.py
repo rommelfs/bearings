@@ -1,11 +1,13 @@
 """Read-only, organization-scoped software accounting and evidence navigation."""
 
+import csv
 from urllib.parse import urlencode
 import uuid
 
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.http import Http404
+from django.http import Http404, HttpResponse
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -18,6 +20,7 @@ from . import software_coverage as coverage
 
 @login_required
 @require_safe
+@never_cache
 @analyst_read_snapshot
 def ledger(request, slug):
     with read_snapshot():
@@ -50,6 +53,10 @@ def _ledger(request, slug):
             return _observations(request, org, asset, query)
         if view != "installations":
             raise Http404
+        if request.GET.get("export") == "csv":
+            if asset is None:
+                raise Http404
+            return _export_host_inventory(qs)
         # Search never uses another company's product data through a corrupt FK.
         if query:
             from django.db.models import Q
@@ -119,6 +126,52 @@ def _ledger(request, slug):
             else "",
         },
     )
+
+
+def _csv_cell(value):
+    return (
+        "'" + value
+        if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n"))
+        else value
+    )
+
+
+def _export_host_inventory(qs):
+    rows = list(
+        qs.order_by("pk").values_list(
+            "coverage_integrity",
+            "coverage_component_integrity",
+            "product__name",
+            "product__identifier",
+            "version",
+            "edition",
+            "build",
+            "component_type",
+            "coverage_category",
+        )[:5001]
+    )
+    if len(rows) > 5000:
+        return HttpResponse(
+            "Host inventory exceeds the 5,000-row export limit.", status=422, content_type="text/plain"
+        )
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="bearings-software.csv"'
+    writer = csv.writer(response)
+    writer.writerow(
+        (
+            "product",
+            "identifier",
+            "installed_version",
+            "edition",
+            "build",
+            "component_type",
+            "inventory_status",
+        )
+    )
+    for valid, component_valid, name, identifier, version, edition, build, kind, category in rows:
+        values = (name, identifier, version, edition, build, kind) if valid and component_valid else ("",) * 6
+        writer.writerow([*map(_csv_cell, values), category])
+    return response
 
 
 def _observations(request, org, asset, query):

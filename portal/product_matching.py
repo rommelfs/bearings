@@ -5,7 +5,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from .access import audit
-from .models import Product, ProductWatch
+from .models import Product, ProductWatch, SoftwareReleaseSource
 
 KEY_PATTERN = r"[a-z0-9][a-z0-9_.+ -]{0,119}"
 KNOWN_PRODUCTS = {
@@ -27,7 +27,7 @@ def valid_key(value):
     return isinstance(value, str) and re.fullmatch(KEY_PATTERN, value) is not None and value == value.strip()
 
 
-def suggestions(product):
+def suggestions(product, *, reviewed=None):
     from .apple_cves import PRODUCT, WATCH
 
     if product.identifier == PRODUCT:
@@ -36,6 +36,23 @@ def suggestions(product):
         from .windows_cves import product_suggestions
 
         return product_suggestions(product)
+    if reviewed is None:
+        reviewed = {
+            row.identifier: row
+            for row in SoftwareReleaseSource.objects.filter(
+                identifier=product.identifier, enabled=True
+            ).exclude(cve_vendor="")
+        }
+    mapping = reviewed.get(product.identifier)
+    if mapping and valid_key(mapping.cve_vendor) and valid_key(mapping.cve_product):
+        return [
+            {
+                "vendor": mapping.cve_vendor,
+                "product_key": mapping.cve_product,
+                "reason": "Reviewed source catalog identity",
+                "version_profile": mapping.cve_profile,
+            }
+        ]
     candidates = {}
 
     def add(pair, reason):
@@ -59,7 +76,7 @@ def suggestions(product):
 
 
 @transaction.atomic
-def ensure_watch(product, actor=None, *, identity=None):
+def ensure_watch(product, actor=None, *, identity=None, reviewed=None):
     # Same product lock as manual configuration; never replace/pause/re-enable a saved watch.
     product = Product.objects.select_for_update().get(pk=product.pk)
     existing = ProductWatch.objects.filter(product=product).first()
@@ -84,7 +101,7 @@ def ensure_watch(product, actor=None, *, identity=None):
             {"vendor": identity[0], "product_key": identity[1], "reason": "Explicit public catalog selection"}
         ]
     else:
-        matches = suggestions(product)
+        matches = suggestions(product, reviewed=reviewed)
     if len(matches) != 1:
         return None, False
     match = matches[0]
@@ -93,6 +110,7 @@ def ensure_watch(product, actor=None, *, identity=None):
         source_url=settings.VULNERABILITY_LOOKUP_URL.rstrip("/"),
         vendor=match["vendor"],
         product_key=match["product_key"],
+        version_profile=match.get("version_profile", ""),
         enabled=True,
         requested=True,
     )
@@ -131,11 +149,15 @@ def enroll_products():
         .distinct()
         .order_by("pk")
     )
+    reviewed = {
+        row.identifier: row
+        for row in SoftwareReleaseSource.objects.filter(enabled=True).exclude(cve_vendor="")
+    }
     for product in products.iterator(chunk_size=200):
-        if not suggestions(product):
+        if not suggestions(product, reviewed=reviewed):
             continue
         try:
-            _, new = ensure_watch(product)
+            _, new = ensure_watch(product, reviewed=reviewed)
         except ValidationError:
             # Misconfigured operator source remains an explicit coverage gap, never a false success.
             continue

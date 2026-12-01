@@ -102,6 +102,8 @@ def evaluation_inputs(watch, installation, payload, *, windows=None):
         inputs.extend((apple_cves.RULE, apple_cves.context(installation)))
     elif watch.version_profile:
         inputs.extend(("organization-version-profile/v1", watch.version_profile))
+    else:
+        inputs.append("structured-rules-without-unresolved-selectors/v2")
     return inputs
 
 
@@ -131,6 +133,12 @@ def evaluate(watch, installation, payload, *, windows=None):
         return apple_cves.evaluate(installation, cna, entries, apple_cves.context(installation))
     if watch.version_profile in vendor_version_profiles.NUMERIC_SCHEMES and not misp_cves.is_misp(watch):
         return vendor_version_profiles.evaluate(watch.version_profile, installation, entries)
+    if (
+        installation.build
+        or installation.edition
+        or any(any(item.get(key) for key in vendor_version_profiles.QUALIFIERS) for item in entries)
+    ):
+        return "unknown", prefix + "Platform, build, edition or other vendor selectors require more evidence."
     matches = []
     for item in entries:
         versions = item.get("versions", [])
@@ -145,15 +153,6 @@ def evaluate(watch, installation, payload, *, windows=None):
             "unknown",
             "No unambiguous supported affected-version rule; review versions, configuration and vendor fixes.",
         )
-    if (
-        installation.build
-        or installation.edition
-        or any(
-            a.get("platforms") or a.get("modules") or a.get("programRoutines") or a.get("programFiles")
-            for a in entries
-        )
-    ):
-        reason += " Build, edition or configuration qualifiers require human verification."
     return result, prefix + reason + " No confirmed affectedness, exploitation or compromise is inferred."
 
 
