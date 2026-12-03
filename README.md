@@ -7,7 +7,7 @@ including to support vulnerability coordination and follow-up where these form
 part of their NIS2-related responsibilities. CIRCL operates the Luxembourg
 reference deployment.
 
-**Status: development and pilot release.** The bundled lab uses synthetic data. This is a public open-source project licensed under [GNU AGPL v3.0 or later](LICENSE) (`AGPL-3.0-or-later`).
+**Current pilot release: [0.1.0 RC 4](https://github.com/rommelfs/bearings/releases/tag/v0.1.0-rc.4).** The bundled lab uses synthetic data. This is a public open-source project licensed under [GNU AGPL v3.0 or later](LICENSE) (`AGPL-3.0-or-later`).
 
 The [national workspace](docs/user-guide/circl-overview.md) gives authorized
 analysts a cross-organization view of reported inventory, current issues and
@@ -24,11 +24,11 @@ To preview the website locally and open it in your browser: `python3 scripts/dev
 
 For a self-hosted instance, start with the
 [deployment guide](docs/operations/deployment.md). For a local evaluation with
-synthetic data, follow the [quick start](docs/releases/0.1.0-rc.3.md#try-the-bundled-lab).
+synthetic data, follow the [quick start](docs/releases/0.1.0-rc.4.md#try-the-bundled-lab).
 
 ## Features and implementation
 
-The [current release notes](docs/releases/0.1.0-rc.3.md) cover installation,
+The [current release notes](docs/releases/0.1.0-rc.4.md) cover installation,
 upgrades, validation and known limits. See the [implementation guide](docs/features.md)
 for platform coverage, evidence rules and source entry points.
 
@@ -36,16 +36,17 @@ for platform coverage, evidence rules and source entry points.
 | --- | --- |
 | **Linux inventory client** | Server-hosted Go client and installer, OS and dpkg/RPM inventory, configured application version probes, systemd reporting, signed client updates and removal. Compatible deployments send compact 15-minute checks when inventory is unchanged. [Install and roll out](docs/integrations/linux-rollout.md) |
 | **Windows inventory client** | Standalone x64, ARM64 and x86 EXEs, setup window, scheduled reports, OS build and machine-wide installed software, read-only Windows Update cache and restart evidence, signed client updates and removal. [Install and update](clients/windows/README.md) |
-| **macOS inventory client** | Self-contained Apple Silicon and Intel apps, launchd reporting, OS build, system-wide app bundles, installer receipts, Homebrew formulae, Apple and Homebrew update checks, signed client updates and removal. [Install and update](docs/integrations/macos-agent.md) |
-| **Infrastructure and inventory** | Machine-first attention overview, software coverage ledger, per-device check and change status, manual/CSV inventory, tenant-scoped NetBox imports and optional authorized writes. [Infrastructure overview](docs/user-guide/infrastructure-overview.md) · [Software coverage](docs/user-guide/software-coverage.md) · [NetBox](docs/integrations/netbox.md) |
+| **macOS inventory client** | Self-contained Apple Silicon and Intel apps, launchd reporting, OS build, system-wide app bundles, installer receipts, Homebrew formulae with reported tap provenance, Apple and Homebrew update checks, signed client updates and removal. [Install and update](docs/integrations/macos-agent.md) |
+| **Infrastructure and inventory** | Machine-first attention overview, complete host software CSV export, filters for device-reported updates and public catalog versions, and tenant-scoped NetBox synchronization. A shared product catalog supports reusable release and CVE mappings. [Infrastructure overview](docs/user-guide/infrastructure-overview.md) · [Software coverage](docs/user-guide/software-coverage.md) · [NetBox](docs/integrations/netbox.md) |
 | **Vulnerability review** | Views by CVE, machine or software, with filters for CVSS, Ubuntu priority and assessment. Supported distribution, Windows, Apple and application version rules distinguish current findings, cleared versions and evidence gaps. Vendor fixes, local update availability and analyst decisions are shown as separate evidence. [Continuous review](docs/user-guide/continuous-review.md) · [Implementation and supported evidence](docs/features.md#vulnerability-and-update-evidence) |
+| **Personal MISP intelligence** | Permission-scoped event caching with a configurable time window; retries use smaller pages and resume bounded refreshes. The interface shows the last complete window. [Personal MISP](docs/user-guide/personal-misp.md) |
 | **Remediation and coordination** | Private FlowIntel plans by CVE or machine with grouped fixes, reviewed mitigations, recipient approval and progress tracking. Scoped notifications, optional RT/RTIR and reviewed MOSP/MONARC risk scenarios. [FlowIntel](docs/user-guide/flowintel.md) · [Notifications](docs/user-guide/notifications.md) · [Risk scenarios](docs/user-guide/risk-scenarios.md) |
 | **Company and national workspaces** | Separate navigation and permissions, scoped national overview and map, registrations and membership, emergency contact checks, review reminders and optional Keycloak SSO and company federation. [National overview](docs/user-guide/circl-overview.md) · [Company guide](docs/user-guide/companies.md) · [SSO](docs/operations/sso.md) · [Federation](docs/integrations/federation.md) |
 
 **Coverage limits.** Version evidence depends on the recorded installation and
 supported vendor rules. Unknown or stale evidence remains visible; a current
 match can still require a configuration or exposure review. See
-[release validation and limits](docs/releases/0.1.0-rc.3.md#validation-and-limits)
+[release validation and limits](docs/releases/0.1.0-rc.4.md#validation-and-limits)
 and the [backlog](docs/backlog.md).
 
 See [asset location, source-severity filters and linked analyst triage](docs/user-guide/asset-triage.md).

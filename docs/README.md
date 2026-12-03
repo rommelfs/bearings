@@ -9,7 +9,7 @@ to the reference instance or lab.
 
 ## Start here
 
-- [Bearings 0.1.0 RC 3](releases/0.1.0-rc.3.md): feature overview, quick start, installation, upgrade and validation. Previous candidates: [RC 2](releases/0.1.0-rc.2.md) and [RC 1](releases/0.1.0-rc.1.md).
+- [Bearings 0.1.0 RC 4](releases/0.1.0-rc.4.md): release changes, quick introduction, lab setup and native upgrade. Previous candidates: [RC 3](releases/0.1.0-rc.3.md), [RC 2](releases/0.1.0-rc.2.md) and [RC 1](releases/0.1.0-rc.1.md).
 - [Features and implementation](features.md): client coverage, CVE and update evidence, and entry points in the source.
 - [Deployment options and self-hosting](operations/deployment.md) · [Ubuntu 24.04 reference installation](operations/ubuntu24.md)
 - [Frequently asked questions](faq.md): access, company membership, inventory, CVEs, MISP, AIL, mail, SSO and current limits.
@@ -20,7 +20,8 @@ to the reference instance or lab.
 - [Automatic distribution CVE discovery](integrations/distro-cves.md): supported vendor feeds, native package versions, source metadata and partial coverage.
 - [Linux inventory client](integrations/linux-agent.md): OS and package observations, application probes and compact reporting.
 - [Windows inventory client](integrations/windows-agent.md): OS build, machine-wide software, Windows Update cache and scheduled reporting.
-- [macOS inventory client](integrations/macos-agent.md): OS build, apps, receipts, Homebrew and Apple update observations.
+- [macOS inventory client](integrations/macos-agent.md): OS build, apps, receipts, Homebrew tap provenance and Apple update observations.
+- [Software coverage and update filters](user-guide/software-coverage.md) · [Shared public release and CVE mappings](operations/software-release-sources.md).
 - [Current project steps and priorities](product/next-priorities.md): implemented increments and the next acceptance gates.
 
 ## Choose your workflow
