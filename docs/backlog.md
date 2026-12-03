@@ -2,6 +2,91 @@
 
 Canonical issue/milestone definitions are in [backlog.json](backlog.json). GitHub publication is authorized for the public `rommelfs/bearings` repository. `uv run python scripts/sync_backlog.py` publishes missing milestones and issues idempotently by exact title, checks the expected repository identity, and updates nothing already present. The backlog is published as [milestones](https://github.com/rommelfs/bearings/milestones) and [issues](https://github.com/rommelfs/bearings/issues?q=is%3Aissue). The first slice ([#1](https://github.com/rommelfs/bearings/issues/1)) is complete; current issue state is tracked on GitHub. A second publisher run created zero duplicate issues.
 
+## macOS patch and vulnerability review
+
+Added six-hour Apple Software Update and local Homebrew formula observations,
+scoped Apple branch/CNA matching, declarative per-organization version
+profiles, and correction of classification on local observed hosts.
+The macOS client reports the tap and optional tap revision recorded in each
+Homebrew keg receipt. Existing inventory identities and older receivers remain
+compatible. A shared Homebrew advisory refresh and package-revision evaluator,
+native validation and complete Apple historical coverage remain open.
+
+## Independent macOS publication
+
+The Ubuntu publisher can rebuild only macOS downloads and retains the active
+Linux and Windows release pointers during that operation.
+
+The [features and implementation guide](features.md) indexes shipped capabilities
+and links to the [release installation and upgrade notes](releases/0.1.0-rc.3.md).
+
+## Installed software update coverage
+
+The [software ledger](user-guide/software-coverage.md#share-an-inventory-or-review-an-update)
+now exports a complete scoped host inventory and shows update evidence per
+installation. Operators can review and bulk import exact product mappings into
+the shared [release source catalog](operations/software-release-sources.md).
+App Store installation provenance, Homebrew cask installation receipts and
+broader automatic catalog identity correlation remain follow-ups. The inventory
+distinguishes published versions from device update candidates and only displays
+review-count links when visible CVE reviews exist. Host update filters apply
+before pagination. The asset page reports request and database timings, and
+its review summary skips the package-proof query when there are no linked
+package findings.
+
+## Machine vulnerability status
+
+The [machine vulnerability card](user-guide/asset-triage.md#read-a-machines-vulnerability-status)
+uses a shared evidence classifier for all machine types. It links distinct CVEs
+with affected evidence and separates applicability review from the retained
+evidence list, which loads on request.
+
+## macOS inventory coverage
+
+Partial macOS reports identify the incomplete source. The client provides a
+local coverage summary with affected paths and reasons. The collector supports
+flat and wrapped app bundles and keeps unambiguous metadata when optional
+property list fields conflict. Missing identifiers and app directories without
+metadata appear as review observations, preserving earlier installations
+without refreshing their versions. Older reporters
+retain their generic status.
+
+## macOS publication without Apple signing
+
+The Ubuntu build provides an unsigned client with the Bearings icon and
+authenticated updates. The Finder icon uses standard 128- and 256-pixel ICNS
+images. Locally ad-hoc signed bundles are validated before registration and
+retained on installation. Existing notarized releases take precedence. The
+download page distinguishes the two modes and documents Terminal startup.
+
+## Automatic macOS client publication
+
+The Ubuntu timer requests each clean deployed revision from a configured Mac
+signing station over host-key-pinned SSH and publishes verified artifacts.
+A previous release is retained on failure. The one-time Apple signing and SSH
+configuration is required. See the [macOS release guide](integrations/macos-agent.md).
+
+## macOS Gatekeeper and app icon
+
+The public download and automatic updater now require the whole Apple-signed
+and notarized app bundle. The signing build includes the Bearings brand mark
+as the Finder icon. Native validation and signing credentials are required for
+the published release.
+
+## Native macOS inventory client
+
+Implemented the [macOS inventory client](integrations/macos-agent.md) with the
+existing rollout, signed reports and retirement contracts. Native validation
+and Apple-specific update and CVE rules remain open.
+
+## Abandoned rollout recovery
+
+Linux and Windows explain rejected rollout keys and support archiving
+an abandoned local Bootstrap attempt. The device key is retained. A grant,
+enrollment request or registered device blocks archival. Windows offers the
+same action in its setup window. The operator verifies the corresponding
+server reservation before replacing the rollout key.
+
 ## Software accounting and explained CVE coverage — 2026-11-25
 
 Implemented a scoped, paginated installation ledger with mutually exclusive inventory categories and separate unlinked/excluded client observations. Overview promotes that workflow, names Linux-only machine metrics and exposes gaps outside diagnostics. Current application proof requires the same watch/source, latest complete snapshot, immutable revision and unchanged input/version; historical inputs remain visible without a current verdict. Bounded examples preserve evaluated versions, rule identities and human decisions; foreign/restricted data is withheld. Existing package currentness is reused without claiming full application coverage. Synthetic PostgreSQL and desktop/mobile offline browser validation; no new vendor rules, production actions or automatic merge. See [user guide](user-guide/software-coverage.md).
@@ -13,6 +98,53 @@ Implemented signed release manifests with a stable protected publisher key, same
 ## Documentation language — 2026-11-24
 
 Documentation and user guides are always maintained in English, regardless of the chat language. Translate the Windows Update installation guide, use its language-neutral path and retain an English legacy-link notice. Installation commands and runtime behavior are unchanged; all guide links and command blocks were checked.
+
+## Evidence-backed vulnerability work and progress
+
+Default the Intelligence worklist to current matches, open reviews and
+coverage gaps. Retain fixed and not-affected evidence with its source
+severity. Keep explicitly tracked operational work and distinguish verified
+package fixes from workflow closure. Show positive status only for checked
+scope with current, complete coverage.
+
+## Organization Intelligence views and filters
+
+Add CVE, machine and software pivots with scoped drill-down. Search across
+CVE, host and software, and filter by CVSS threshold, Ubuntu vendor priority
+and workflow. Grouped tables display the highest CVSS to one decimal place.
+Migration 0077 backfills source CVSS for existing evidence.
+
+## Host CVE assessment query and timeout diagnosis
+
+The host overview aggregates current package evidence, severity and documented fixes together. Migration 0076 stores just the JSON inputs needed for the vendor-fix check and updates them on snapshot writes. The HTTP error response distinguishes an application database timeout or failure from an upstream response. See [validation](validation.md#host-cve-assessment-query-and-timeout-diagnosis).
+
+## Compact assessments and independent host inventory preview
+
+Place assessment and workflow side by side on wider screens. Keep a short, resizable reason field and accessible labels for each review. Render up to 25 inventory hosts with the organization page and retain them when the independent CVE summary fails. Retry and full inventory links remain available.
+
+## Organization Intelligence and host panel
+
+Apply the same compact card to all cases on the organization Intelligence page. Single records link directly to their review. Grouped cases keep the scoped evidence list, exact finding URLs and the per-record API. Aggregate current package evidence for the host panel before counting and pagination. Query failures retain an explicit retry state with server timing and a sanitized log reason.
+
+## One case per CVE and server in Vulnerability review
+
+Group visible open findings per inventory server before searching, counting and pagination. Compact multi-installation cards summarize distinct software names. The paginated detail lists versions, sources and individual decisions. Different servers and organization boundaries stay separate. See [Vulnerability review](user-guide/infrastructure-overview.md#distribution-package-verdicts-in-vulnerability-review).
+
+## Company infrastructure and attention latency — 2026-11-25
+
+Reuse grouped review proof facts for infrastructure counters and aggregate visible current package matches once for the selected company's attention list. Preserve the complete results, ranking and analyst decisions. The paired PostgreSQL fixture measured 751 → 625 ms and 1,593 → 595 ms respectively. Attention now emits numeric Server-Timing. Production latency still needs post-update verification. See [measurements](performance/scoped-overview-and-attention.md).
+
+## Direct inventory response — 2026-11-25
+
+The existing company inventory link now reaches the inventory without waiting for the host attention cohort. The dedicated, scoped panel retains the full assessment and has independent timing and retry. Synthetic tests verified an injected eight-second host delay. See [company inventory measurements](performance/company-inventory.md).
+
+## Asset update and vulnerability presentation — 2026-11-25
+
+Lead the machine detail page with pending Windows cache entries, documented Linux vendor fixes, and visible vulnerability reviews. Show last-known Windows results separately from current evidence and expose technical synchronization and cache-query status through labeled icons with hover and keyboard support.
+
+## Portal maintenance and response times — 2026-11-25
+
+Split the main views by domain, separated the signed device API, and made grouped review cases honor saved applicability decisions. Corrected the scale harness and reduced repeated query and template work. Both synthetic workloads passed the functional checks. At 48,000 assets the three-worker Gunicorn run handled 420 requests from sixteen callers alongside writes and refreshes, with 922 ms p95 and no HTTP failures. Production timings and dense package fixtures remain open. See [performance report](performance/maintenance-20261125.md).
 
 ## Vendor evidence bounds — 2026-11-24
 
@@ -32,7 +164,7 @@ Implemented first Windows CVE increment: versioned publisher/product catalog, co
 
 ## Windows inventory increment — 2026-11-24
 
-- **Deliver Windows OS and machine software inventory client**: Standalone x64, ARM64 and x86 Go executables include their runtime and share Linux’s new-host rollout and support authenticated enrollment, signed HTTPS reporting/status, DPAPI-encrypted durable state/outbox, OS build/UBR/edition/release and 32/64-bit machine uninstall registry observations. Separate software/OS projection retains unknown versions, missing evidence and human ownership. Migration 0073 and all focused Windows receiver and local HTTPS tests passed on cloud PostgreSQL 17 with synthetic registry data. Inventory clients lists Linux, Windows, shared rollout keys and application version profiles. The Windows portal page gives server-specific download commands and documents installation, rollout, updates and scheduling. The native setup window verifies the six-hour Windows task separately from report status and displays Task Scheduler creation errors. Native installation and upgrades build and activate both client releases with checksums and matching source. The Windows build embeds the server HTTPS origin. Windows uses the same bounded rollout key as Linux to register a new host and automatically schedule reports. The upgrade from `6acb4c8` retains the scoped host overview and passed migration and cross-feature tests on PostgreSQL. The user reported one real Windows report as applied; corrected Task Scheduler execution and broader native Windows/fleet acceptance remain pending. Microsoft CVE/KB applicability, per-user/Store/portable inventory, Authenticode signing and fleet-scale native Windows acceptance remain planned. See [Windows integration](integrations/windows-agent.md).
+- **Deliver Windows OS and machine software inventory client**: Standalone x64, ARM64 and x86 Go executables include their runtime and share Linux’s new-host rollout and support authenticated enrollment, signed HTTPS reporting/status, DPAPI-encrypted durable state/outbox, OS build/UBR/edition/release and 32/64-bit machine uninstall registry observations. Separate software/OS projection retains unknown versions, missing evidence and human ownership. Migration 0073 and all focused Windows receiver and local HTTPS tests passed on cloud PostgreSQL 17 with synthetic registry data. Inventory clients lists Linux, Windows, shared rollout keys and application version profiles. The Windows portal page gives server-specific download commands and documents installation, rollout, updates and scheduling. The native setup window verifies the six-hour Windows task separately from report status and displays Task Scheduler creation errors. Native installation and upgrades build and activate both client releases with checksums and matching source. The Windows build embeds the server HTTPS origin. Windows uses the same bounded rollout key as Linux to register a new host and automatically schedule reports. Linux and Windows both support local uninstall and a company-scoped deregistration and uninstall request, with acknowledgment recorded separately from cleanup. The upgrade from `6acb4c8` retains the scoped host overview and passed migration and cross-feature tests on PostgreSQL. The user reported one real Windows report as applied; corrected Task Scheduler execution and broader native Windows/fleet acceptance remain pending. Microsoft CVE/KB applicability, per-user/Store/portable inventory, Authenticode signing and fleet-scale native Windows acceptance remain planned. See [Windows integration](integrations/windows-agent.md).
 
 ## Implementation update — 2026-10-20
 
@@ -61,7 +193,7 @@ Add evidence-backed intelligence without unsafe inference
 
 - **Validate live Vulnerability-Lookup and canonical aliases**: Live CVE retrieval and immutable evidence revisions are implemented. Canonical aliases, broader schema adapters, deployed-version capture and freshness remain in #5.
 - **Completed [#18](https://github.com/rommelfs/bearings/issues/18): Connect NetBox assets, Vulnerability-Lookup evidence and MOSP risk scenarios**: Public CC0 catalog refresh, justified links, pinned evidence, withdrawal history and joined tenant-scoped views are implemented. See [contract and workflow](integrations/mosp.md). Company-local scoring/treatment/acceptance is now delivered in [continuous review](user-guide/continuous-review.md); native MONARC assessment synchronization remains future work.
-- **Implement explicit product/version applicability**: Scheduled explicit vendor/product watches and conservative exact/release-SemVer affected-release checks are implemented with separate automated input/evidence history and changed-review cues. Unknown versions, broader ecosystems, backports and configuration remain review work; severity, EPSS, exploitation and analyst decisions stay separate. [Workflow and bounds](user-guide/continuous-review.md).
+- **Implement explicit product/version applicability**: Scheduled explicit vendor/product watches and conservative exact/release-SemVer affected-release checks are implemented with separate automated input/evidence history and changed-review cues. Unknown versions, broader ecosystems, backports and configuration remain review work; severity, EPSS, exploitation and analyst decisions stay separate. [Workflow and bounds](user-guide/continuous-review.md). MISP GitHub/CIRCL version boundaries now clear releases outside the published ranges. Catalogue-only automatic findings stay out of active issues and grouped actions. The shared review classifier feeds review cards, software cases, counters and notification eligibility. CIRCL patch-linked MISP ranges include CVE-2026-103655 and CVE-2026-90961. MISP refresh also reevaluates changed inputs for retained reviews from the watched source when the product index omits their CVEs. Public CIRCL and MITRE version formats are evaluated centrally; unverified MISP catalogue hits remain available under vendor clarification. Current MISP affected-range proofs also drive review badges and affected-CVE aggregation. Application version proofs also feed FlowIntel verification; Linux inventory displays share the package receipt input check.
 - **Implement MISP ingestion with redistribution policy**: Inspect selected release API, paginate/retry safely, preserve event/object roles and markings. Enforce distribution, sharing groups and operator policy for raw and derived data. Test default-deny behavior and common origins.
 - **Implement Plum Island historical observation adapter**: Verify authentication/permissions/schema and InfoIP time/404/empty semantics. Preserve tcp/udp, report-level tags, hostname context and uncertainty. Investigate network/domain export; never enumerate large ranges blindly or launch scans.
 - **Generalize observations, relationships and explained priorities**: Keep categories and assessment dimensions distinct. Match historical/shared claims, preserve rule versions, observation/ingestion/evaluation times, evidence provenance and independent origins.
@@ -115,6 +247,18 @@ The Exchange setup entry point now uses the complete `scripts/dev.py example-exc
 ## Optional FlowIntel pilot (2026-10-20)
 
 Implemented [#22](https://github.com/rommelfs/bearings/issues/22): [private case hand-off](user-guide/flowintel.md) with a compact pinned upstream source build, separate database/keys/TLS, optional retained lab profile, CIRCL-only approval, four follow-up tasks and read-only status feedback. Approved asset IP/DNS/rack/CVE/assessment/risk context stays source-bound. Durable claims, current visibility/content revalidation and bounded read-only reconciliation stop uncertain POST retries; case completion never resolves a finding or sends mail. Both synthetic RO/RW NetBox organizations were exercised against real FlowIntel, including unrelated-organization denial and browser navigation. [Source analysis](integrations/flowintel.md) and [validation](validation.md) record boundaries and exact outcomes.
+
+The [remediation workflow](user-guide/flowintel.md#plan-remediation-by-cve-or-machine)
+adds CVE and machine entry points, grouped vendor fixes and reviewed
+mitigations, internal evidence tasks and contact-scoped mail after verified
+private FlowIntel hand-off. It tracks delivery, external completion and
+Bearings evidence independently. Windows KB matching and production delivery
+acceptance remain open. CVE and machine pages now expose a notification action, and
+the preview puts the send, test or internal-work button above the task details.
+Missing role or organization visibility is explained in the workspace. The
+CVE entry point supports grouped evidence with mixed sharing permissions.
+The CVE card groups notification and evidence actions, and FlowIntel workspaces
+support a readable display name in migration 0079.
 
 Remaining work: MISP alert ingestion and severity semantics, assignment-name mapping, external-version compatibility, richer playbooks, remote retention/revocation process and production scheduling/egress/SSO/recovery. These are not enabled by the local pilot; notification/product matching and broader remediation remain in #6/#10/#11.
 
@@ -249,6 +393,10 @@ Added one optional address field during signup and a scoped company-admin addres
 
 Implemented an independently loaded [company map and optional heat overlay](user-guide/circl-map.md), highest-current-severity markers, exact problem links and accessible table. Local Luxembourg postal/place centroids and explicitly saved manual points send no addresses externally. Current sharing/source/exposure rules and signed address-bound positioning apply. Unlocated and omitted-company coverage is explicit; map points describe firms, not physical assets. A bounded 2,000-point response prioritizes severity/counts and leaves existing problem lists independent. Public geographic assets and permissive/CC/public-domain notices are retained. Global geocoding, broader response-capacity acceptance and physical asset maps remain separate work.
 
+The National map now shows distinct assets with current affected CVEs and
+standalone open issues. Candidate reviews stay available in the evidence
+workflow. Map color, heat and affected-machine links use the same current scope.
+
 ## Isolate National Overview latency — 2026-11-18
 
 After a reported minute-long blank document and an inconclusive diagnostic failure, removed aggregate queries from the National Overview document. Summary, problem ranking, version distribution and history load independently with current policy, explicit missing-data states and retry. PostgreSQL per-statement timeout and section time budget prevent a slow history/ranking query from holding the whole page. The local failing/slow-section browser acceptance and genuine query cancellation/restoration pass; affected-environment phase diagnostics remain necessary to identify its database bottleneck.
@@ -320,6 +468,12 @@ Implemented [#58](https://github.com/rommelfs/bearings/issues/58): the [MISP cac
 ## Customer-native MISP permissions — 2026-11-19
 
 Implemented [optional personal customer MISP connections](user-guide/personal-misp.md). Universal CIRCL rights remain internal investigation rights and cannot stand in for customers. Customers supply their own key against an approved fixed endpoint; setup pins its native user, encrypts the key, and refreshes a separate owner/company cache. No staff-key fallback, manual reader grant, same-company inheritance or platform raw-event bypass. Current membership, endpoint approval and bounded freshness apply. CIRCL investigation and company-safe outreach stay separate; no new MISP account is mandatory for the core product. Real private-service distribution/version validation and large-corpus replication remain open.
+
+The [refresh worker](integrations/misp.md) now scales down oversized pages
+or slow pages and resumes bounded snapshots across worker turns. It verifies the visible
+event manifest before publishing a resumed scan; larger total corpora remain
+outside this pilot. Personal sources configure an event-modification window and
+report the actual coverage when capacity forces a shorter scan.
 
 
 ## Company membership and consolidation
@@ -608,6 +762,10 @@ See [case and implementation audit](audits/2026-11-21-package-cve-correctness.md
 
 Implemented scoped SQL classification before queue aggregation/pagination: current affected versions/manual assessments, vendor uncertainty, pending current evaluations, fixed/not-matched/explicit human not-affected, and all retained workflows. Native Canonical CVE-2026-124757/needrestart 3.6-7ubuntu4.6 regression verifies the equal fixed boundary leaves the actionable list without closing human reviews. Proof operands/reasons/currentness are shown directly, analyst conflicts preserved, same-source NetBox assigned IP/DNS batched and searchable. Freshness and privacy/pagination/query-budget regressions; docs/audits/2026-11-21-package-cve-correctness.md. No schema/client/dependency changes.
 
+### Separate Ubuntu CVEs without a published fix from actionable reviews
+
+Implemented a dedicated evidence filter for current Canonical statuses without a published fix. Saved assessments and worked issues are preserved. Ubuntu Negligible priority is displayed separately from CVSS. Current Canonical needs-triage evidence is monitored separately from actionable findings. Migration 0081 adds the retained status reason to the compact review projection. See [distribution advisory matching](integrations/distro-cves.md).
+
 ### Explain vendor ESM fix paths and separate CVSS from distributor priority
 
 Implemented independent CVSS severity/color and named vendor priority with explicit sorting semantics; current package reviews pair satisfied version predicates with explicit vendor fixed-version notes and ESM Apps channel. Read-only APT candidate/Pro diagnostic, explicit unverified host update availability, narrow audited Ubuntu pip bundled-urllib3 context, preserved human assessments. Actual CVE-2025-66471 Noble pip-whl +esm3 fixture, independent public Ubuntu tracker evidence, PostgreSQL and browser regressions. APT candidate, repository and entitlement collection remain future protocol work; no automatic enablement/subscription or package installation. See docs/audits/2026-11-21-package-cve-correctness.md.
@@ -622,7 +780,7 @@ Implemented administrator-controlled application-probes.v1 profiles: fixed MISP 
 
 ### Make company and national workspace navigation context-specific
 
-Implemented company-scoped inventory/review/rollout/monitoring/action/risk links and company administration, distinct national research/data-review/evidence/coordination/platform menu, shared desktop/mobile lists and reauthorized company selection. Explicit scoped links survive another tab changing preference; global unscoped collections remain wide. Personal account tools retain personal scope. No roles, memberships or endpoint policy change. Workspace/denial/query-budget tests and 390/1440 Chromium toggle flows passed. See docs/user-guide/infrastructure-overview.md.
+Implemented company-scoped inventory/review/rollout/monitoring/action/risk links and company administration, distinct national research/data-review/evidence/coordination/platform menu, shared desktop/mobile lists and reauthorized company selection. Explicit scoped links survive another tab changing preference; global unscoped collections remain wide. Personal account tools retain personal scope. No roles, memberships or endpoint policy change. Workspace/denial/query-budget tests and 390/1440 Chromium toggle flows passed. Follow-up: separate landing links, collapsible groups, nested client navigation and explicit transitions between National and company infrastructure. Scope follows the route and organization on desktop and mobile. See docs/user-guide/infrastructure-overview.md.
 
 
 - Implemented: scoped application-profile GUI with native syntax validation,
@@ -635,6 +793,13 @@ Implemented company-scoped inventory/review/rollout/monitoring/action/risk links
   rollback/boot recovery, failed-release quarantine and 24-hour probation recovery.
   Explicit local updater refresh; deployment/status/disable/recovery instructions
   in [Linux client updates](operations/linux-client-updates.md).
+
+- Implemented signed 15-minute Linux inventory checks. Unchanged captures verify
+  the latest applied snapshot, while changed captures send the full inventory.
+  Coverage gaps preserve retained evidence and last successful check times.
+  Deploy migration 0080 before publishing the artifacts. The original systemd
+  unit digest keeps the rollout compatible with existing enabled auto-updaters.
+  Fleet-capacity validation remains pending. See [Linux reporting](integrations/linux-agent.md#frequent-inventory-checks).
 
 - Fixed updater activation from `/root` with inherited `SUDO_UID`: self-copy uses
   its own execution trust while user-provided input restrictions remain intact.
@@ -791,3 +956,26 @@ rollback; retain the existing overview/list query budgets and evidence checks.
 ## Host-first organization view — 2026-11-24
 
 Implemented the approved host overview with stronger reading text, scoped current version/issue priorities, application-discovery/evaluation gaps, exact vendor-fix counts, freshness, search/sort/page controls and expandable retained administration/inventory. Preserve original host context through asset/evidence navigation. Keep missing/stale proof and repository update availability explicit. Bounded queries/hydration and next-request analyst revocation are tested; no migrations, writes or operational deployments. Actual repository candidate/update/entitlement collection remains planned. See [host overview and update steps](user-guide/host-overview.md).
+
+## Show the update alongside the finding — 2026-11-25
+
+Implemented bounded, scoped fix-version previews on asset and CVE views with the vendor-documented channel and checked version. Current Windows Update cache entries supply pending KB titles and links directly in the asset summary. Stale evidence remains accessible with its age and repository availability stays explicit. See [host overview](user-guide/host-overview.md#which-update-addresses-a-finding).
+
+The default machine and software tables now split unique CVEs with affected evidence from CVEs still to verify. The highest CVSS in these tables comes from affected evidence only.
+
+## Whole-workspace navigation audit — 2026-11-26
+
+Measured render completion across the locally reachable links for six user roles and repeated the routes against the revised checkout. Dense package-CVE fixtures exercise the queries behind inventory, infrastructure, attention, asset and Intelligence views. Reduced repeat proof checks and national example hydration and repaired permission- or setup-dependent 404 links. See [navigation audit](performance/navigation-20261126.md).
+
+### Link CVE identifiers to public CIRCL Vulnerability-Lookup records
+
+Implemented a reusable **CIRCL ↗** link beside CVE identifiers in portal
+workflows. Only the public CVE identifier reaches the fixed destination.
+Local evidence links remain available. See [public CVE references](user-guide/infrastructure-overview.md#public-cve-references).
+
+
+### Explain the next step on company data-review follow-up
+
+The follow-up page shows review confirmation status, a direct review link,
+reminder availability and collapsible mail history and provider feedback.
+See [company data reviews](user-guide/infrastructure-overview.md#follow-up-a-company-data-review).

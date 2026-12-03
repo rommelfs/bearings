@@ -23,9 +23,46 @@ Setup has a per-user ten-attempt/ten-minute limit and CSRF protection. Native us
 
 The pinned [MISP 2.5 OpenAPI](https://github.com/MISP/MISP/blob/7dce1ef58bc16f0249ea4b53b2a29585645145a3/app/webroot/doc/openapi.yaml) documents `Authorization: <API-key>` and read-only `POST /events/restSearch`. The [self-user endpoint](https://github.com/MISP/MISP/blob/7dce1ef58bc16f0249ea4b53b2a29585645145a3/app/Controller/UsersController.php) resolves `/users/view/me` to the authenticated account. Restricted key endpoint allowlists must permit both self-read and event search. No write/publish/sync-user permission is required.
 
-Background snapshots recheck native identity before paginated searches. Requests use ten-event full JSON pages, `withAttachments=false`, `excludeLocalTags=false`, `deleted=false`, verified TLS, no redirects, bounded responses and a 30-second read budget plus a possible in-flight socket wait. Pilot bounds remain 500 events/20 MB total and 2 MB per response. Oversized/partial/malformed/repeated pages fail visibly without publishing a partial result. Complete local merges are atomic and source-locked, preserving UUID/remote-ID/timestamp/digest and nested evidence. Failures preserve previous data but suspend reads; missing events stay stored and unavailable. In-flight source generations, credentials, endpoint approval and current ownership/membership are checked again before publication. No inventory, company name or contact is uploaded to MISP.
+Background snapshots recheck the pinned native identity with the same key
+before each worker turn. Event search requests verified HTTPS with no
+redirects, order events by native ID and exclude attachments and deleted events.
+A response that exceeds 2 MB or stalls past its read timeout is retried at the
+same offset with fewer results per page (ten, five, then one). The smaller
+page size can be saved before any events have been read. A window that exceeds the cache limits can be retried with a shorter duration. A remaining one-event size violation gets a specific connection status. The 2 MB response cap, 500-event/20 MB
+snapshot limits and per-request timeouts remain in force.
 
-Defaults are a five-minute refresh and ten-minute maximum cache age (operator configurable up to sixty). Native permission revocation therefore has a bounded delay until refresh/expiry, not instantaneous per-request upstream enforcement. Navigation never calls MISP or renews stale permission evidence. This is a read cache, not native MISP replication or a strong upstream snapshot. Large-corpus manifests/deltas/checkpoints remain future work.
+Each worker turn has a 30-second response budget plus a possible bounded in-flight socket wait. On reaching that budget
+after progress, it saves a private checkpoint under the same source. The
+next turn checks the exact credential and ownership context and checks the
+last page against MISP before advancing. A resumed scan verifies the
+ordered visible event identities and revision timestamps again with metadata
+queries before publication. A changed boundary or event manifest restarts
+the scan. This remains a paginated read of a changing upstream service, not
+an upstream transactional snapshot. Staged data is inaccessible through
+the UI and is discarded on failure, credential changes or connection
+retirement. Expired checkpoints are never published.
+
+Only a complete bounded snapshot is applied under the source lock. Earlier
+complete data is retained but unavailable during an incomplete or failed
+refresh. Cache freshness is measured from the start of collection, not the
+time the last page arrived. The connection status distinguishes in-progress
+refreshes and oversized responses from general upstream errors. No inventory,
+company name or contact is uploaded to MISP.
+
+Personal sources default to a 30-day event-modification window configurable
+from 1 to 365 days. A worker cycle pins the native `event_timestamp` bounds
+for all pages and manifest checks and refuses rows outside them. If the window
+exceeds the response or snapshot size limits, or reading one event times out,
+the next turn tries a shorter
+window from seven days, one day, six hours and one hour, using only durations
+below the current choice. The next scheduled refresh reuses a successful
+shorter duration until the owner saves the requested window again. Operators
+can select a window for staff sources; an unset staff window keeps the
+existing unfiltered protocol. The cache and UI record the actual window;
+changing the setting invalidates a pending scan without replacing the key.
+
+
+Defaults are a five-minute refresh and ten-minute maximum cache age (operator configurable up to sixty). Native permission revocation therefore has a bounded delay until refresh/expiry, not instantaneous per-request upstream enforcement. Navigation never calls MISP or renews stale permission evidence. This is a read cache, not native MISP replication or a strong upstream snapshot. Incremental synchronization for larger corpora remains future work.
 
 Local CSRF-protected research checks at most 100 attributes, 2,000 visible verified claims and 100 output leads, with explicit incompleteness. It supports public individual IPs, domains/hostnames and domain|IP values using address arithmetic/DNS label boundaries. For a customer connection it can only match that company. Private/unverified assignments, historical attribution and software/version matching are not implemented. Matches are leads, not compromise/affectedness proof; no finding, risk score, notification or upstream sighting is created.
 

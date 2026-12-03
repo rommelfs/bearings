@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -86,5 +87,95 @@ func TestRolloutRegistersNewHostAndResumesEnrollment(t *testing.T) {
 	defer mu.Unlock()
 	if bootstrapCount != 1 || len(enrollmentBodies) != 2 || enrollmentBodies[0] != enrollmentBodies[1] {
 		t.Fatal("retry repeated bootstrap or changed the exact enrollment input")
+	}
+}
+
+func TestUninstallExchangeUsesTheConfiguredDevice(t *testing.T) {
+	s := initialState()
+	s.DeviceID = identifier()
+	var calls int
+	var mu sync.Mutex
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		var body map[string]string
+		if r.URL.Path != "/api/v1/agent/uninstall/" ||
+			r.Header.Get("X-Bearings-Key") != "device:"+s.DeviceID ||
+			r.Header.Get("Signature") == "" || json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Error("uninstall request did not use the enrolled device signature")
+		}
+		if calls == 1 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		result := map[string]string{"schema": body["schema"], "device_id": s.DeviceID, "action": "uninstall"}
+		if body["action"] != "check" {
+			result["device_id"] = identifier()
+		}
+		json.NewEncoder(w).Encode(result)
+	}))
+	defer server.Close()
+	s.URL, s.CAFile = server.URL, filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(s.CAFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := uninstallRequest(&s, "check"); err != nil || result != "none" {
+		t.Fatalf("older servers must leave reporting enabled: %q, %v", result, err)
+	}
+	if result, err := uninstallRequest(&s, "check"); err != nil || result != "uninstall" {
+		t.Fatalf("own request was not delivered: %q, %v", result, err)
+	}
+	if _, err := uninstallRequest(&s, "acknowledge"); err == nil {
+		t.Fatal("accepted an acknowledgment for another device")
+	}
+}
+
+func TestArchiveBootstrapPreservesIdentityAndPendingStateOnFailure(t *testing.T) {
+	s := initialState()
+	key := s.publicKey()
+	attempt := &rolloutState{Server: "https://bearings.example", Fleet: identifier(), RequestID: identifier()}
+	s.Rollout = attempt
+	var writes []rolloutState
+	archive := func(value rolloutState) error {
+		writes = append(writes, value)
+		return nil
+	}
+	fail := func() error { return errors.New("synthetic save failure") }
+	ok := func() error { return nil }
+	attempt.Grant = &grant{}
+	if archived, err := archiveBootstrap(&s, ok, archive); err == nil || archived || len(writes) != 0 {
+		t.Fatal("archive allowed when a grant was retained")
+	}
+	attempt.Grant = nil
+	if archived, err := archiveBootstrap(&s, fail, archive); err == nil || archived || s.Rollout != attempt {
+		t.Fatal("failed state save discarded the pending request")
+	}
+	if archived, err := archiveBootstrap(&s, ok, archive); err != nil || !archived || s.Rollout != nil {
+		t.Fatal("pending attempt was not archived")
+	}
+	if len(writes) != 2 || writes[0] != writes[1] || writes[1].RequestID != attempt.RequestID || s.publicKey() != key {
+		t.Fatal("archive changed the attempt or device key")
+	}
+}
+
+func TestBootstrapExplainsRejectedRolloutKey(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	old := defaultServer
+	defaultServer = server.URL
+	defer func() { defaultServer = old }()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := initialState()
+	token := identifier() + ".synthetic-rollout-bearer-1234567890"
+	_, err := bootstrap(&s, func() error { return nil }, token, ca, "example-windows")
+	if err == nil || !strings.Contains(err.Error(), "invalid or expired") || strings.Contains(err.Error(), token) || s.Rollout == nil || s.Rollout.Grant != nil {
+		t.Fatalf("unexpected rollout denial or pending state: %v", err)
 	}
 }

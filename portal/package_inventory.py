@@ -3,12 +3,16 @@
 import re
 import json
 from urllib.parse import quote, urlencode
-from datetime import timedelta
-from django.utils import timezone
+from .agent_freshness import recent_component
+from .agent_protocol import MACOS_MANAGER, MACOS_UNRESOLVED
 from .models import AgentComponent, AgentReport, Installation, Product
 from .access import audit
 
 MAX_AUTO_PACKAGES = 5000
+
+
+def is_operating_system(component):
+    return component.windows.get("kind") == "os" or component.key == "mac-app:os"
 
 
 def identity(component, os):
@@ -23,6 +27,20 @@ def identity(component, os):
             "distribution": "windows",
             "release": os.get("version", ""),
             "namespace_basis": "machine registry declaration; CVE applicability unknown",
+        }
+    if manager == MACOS_MANAGER and os.get("id") == "macos":
+        _, kind, *parts = component.key.split(":")
+        if kind in MACOS_UNRESOLVED:
+            return {"unsupported": True, "review": MACOS_UNRESOLVED[kind]}
+        identifier = parts[0] if parts else "macos"
+        return {
+            "product": f"pkg:generic/macos-{kind}/{quote(identifier, safe='')}",
+            "name": component.name,
+            "manager": manager,
+            "distribution": "macos",
+            "release": os["version"],
+            "build": os["build"],
+            "namespace_basis": "local bundle, installer receipt or formula declaration; CVE applicability unknown",
         }
     if manager == "manifest":
         from .manifest_inventory import product_identifier
@@ -87,11 +105,11 @@ def project(device):
         return 0
     candidates = (
         device.components.filter(
+            recent_component(),
             installation__isnull=True,
             inventory_excluded=False,
-            manager__in=["dpkg", "rpm", "win-reg"],
+            manager__in=["dpkg", "rpm", "win-reg", MACOS_MANAGER],
             missing_since__isnull=True,
-            observed_at__gte=timezone.now() - timedelta(hours=12),
         )
         .exclude(package_identity__has_key="unsupported")
         .order_by("pk")
@@ -143,7 +161,7 @@ def project(device):
                 asset_id=device.asset_id,
                 product=products[(c.package_identity["name"], c.package_identity["product"])],
                 version=c.version,
-                is_operating_system=c.windows.get("kind") == "os",
+                is_operating_system=is_operating_system(c),
             )
             for c in selected
         ],

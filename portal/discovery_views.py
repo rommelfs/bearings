@@ -8,9 +8,16 @@ from django.db.models import Q, Count, F
 from django.shortcuts import get_object_or_404, redirect, render
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
-from .access import audit, can_edit, organizations_for, require, audit_organizations, visible_findings_for
+from .access import (
+    audit,
+    can_edit,
+    organizations_for,
+    require,
+    audit_organizations,
+    visible_findings_for,
+    organization,
+)
 from .models import Product, ProductWatch, Installation, Membership
-from .views import organization
 from .product_matching import suggestions
 from .connectors.vulnerability_lookup import browse_products
 from .connectors.http import ConnectorError
@@ -19,10 +26,11 @@ from .connectors.http import ConnectorError
 class WatchForm(forms.ModelForm):
     class Meta:
         model = ProductWatch
-        fields = ["vendor", "product_key", "enabled", "interval_minutes"]
+        fields = ["vendor", "product_key", "version_profile", "enabled", "interval_minutes"]
         help_texts = {
             "vendor": "Exact public Vulnerability-Lookup vendor key; sent to the public service.",
             "product_key": "Exact public product key. This mapping asserts product identity, not affectedness.",
+            "version_profile": "Optional comparison of structured vendor rules for this product in your organization. Vendor-specific built-in rules take precedence.",
         }
 
 
@@ -108,7 +116,8 @@ def configure(request, slug, pk):
                 form.cleaned_data["product_key"],
             )
             for field in form.Meta.fields:
-                setattr(current, field, form.cleaned_data[field])
+                if field != "version_profile" or field in request.POST:
+                    setattr(current, field, form.cleaned_data[field])
             current.requested = True
             if identity_changed:
                 current.last_success, current.summary = None, {}

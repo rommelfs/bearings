@@ -225,5 +225,18 @@ class ManualAssetForm(LocalAssetForm):
             if value not in {"ip_address", "prefix"}
         ]
 
+    def clean(self):
+        data = super().clean()
+        if data.get("kind") and data["kind"] != "vm":
+            data["virtualization_type"] = ""
+        elif data.get("kind") == "vm" and "virtualization_type" not in self.data:
+            data["virtualization_type"] = self.instance.virtualization_type
+        return data
+
     class Meta(LocalAssetForm.Meta):
-        fields = ["name", "kind", *LocalAssetForm.Meta.fields]
+        fields = ["name", "kind", "virtualization_type", *LocalAssetForm.Meta.fields]
+
+
+class ObservedAssetClassificationForm(ManualAssetForm):
+    class Meta(ManualAssetForm.Meta):
+        fields = ["kind", "virtualization_type", *LocalAssetForm.Meta.fields]

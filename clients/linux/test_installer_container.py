@@ -128,17 +128,19 @@ p.write_text(json.dumps(s));sys.exit(code)
     assert (private / "key").read_bytes() == key_before
     assert not json.loads(state.read_text())["enabled"]
 
-    # Upgrade only the exact prior reviewed unit, preserving private state and stopped state.
+    # Upgrade both exact prior reviewed units, preserving private state and stopped state.
     unit_path = Path("/etc/systemd/system/bearings-linux.service")
     current_unit = unit_path.read_bytes()
-    old_unit = current_unit.replace(
+    previous_unit = current_unit.replace(b"--interval 6h", b"--interval 15m")
+    older_unit = current_unit.replace(
         b"# AF_NETLINK is required to read local interface/address metadata without probing.\n", b""
     ).replace(b"AF_INET6 AF_NETLINK", b"AF_INET6")
-    unit_path.write_bytes(old_unit)
-    call("--binary", "/test-client")
-    assert unit_path.read_bytes() == current_unit
-    assert (private / "key").read_bytes() == key_before
-    assert not json.loads(state.read_text())["active"]
+    for old_unit in (previous_unit, older_unit):
+        unit_path.write_bytes(old_unit)
+        call("--binary", "/test-client")
+        assert unit_path.read_bytes() == current_unit
+        assert (private / "key").read_bytes() == key_before
+        assert not json.loads(state.read_text())["active"]
 
     # Explicit LXC compatibility does not rewrite the hardened unit or device key.
     unit_before = Path("/etc/systemd/system/bearings-linux.service").read_bytes()
@@ -333,7 +335,7 @@ p.write_text(json.dumps(s));sys.exit(code)
                 "--bootstrap-stdin",
                 stdin=fleet_token.encode(),
                 ok=False,
-                error_contains="bootstrap failed (exit 1); existing device state is retained. Server refused registration (HTTP 403)",
+                error_contains="Rollout key rejected (HTTP 403). Check whether the key is invalid or expired",
             )
             assert (private / "key").read_bytes() == key_before
             assert not bootstraps and not received
@@ -412,7 +414,21 @@ p.write_text(json.dumps(s));sys.exit(code)
         service["units"]["bearings-linux-update-recover-boot.service"]["active"] = False
         state.write_text(json.dumps(service))
         publication["suffix"] = b"synthetic-new-publication"
-        call("auto-update")
+        previous_updater = os.environ.get("BEARINGS_TEST_PREVIOUS_UPDATER")
+        if previous_updater:
+            current_installer = installer
+            prior = Path(previous_updater).read_bytes()
+            installed_updater.write_bytes(prior)
+            try:
+                installer = installed_updater
+                call("auto-update")
+                assert installed_updater.read_bytes() == prior
+                assert unit_path.read_bytes() == current_unit
+            finally:
+                installer = current_installer
+                installed_updater.write_bytes(installer.read_bytes())
+        else:
+            call("auto-update")
         installed = Path("/usr/local/bin/bearings-linux")
         accepted_binary = installed.read_bytes()
         assert accepted_binary == Path("/test-client").read_bytes() + publication["suffix"]

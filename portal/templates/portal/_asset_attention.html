@@ -1,0 +1,45 @@
+{% if asset_attention %}
+<section class="asset-attention" aria-label="Updates and vulnerabilities">
+  <article id="updates" class="asset-attention-card{% if asset_attention.updates.attention %} needs-attention{% endif %}">
+    <h2>Updates</h2>
+    <p class="asset-attention-value">{{ asset_attention.updates.label }}</p>
+    {% if asset_attention.updates.targets %}
+      {% include "portal/_update_targets.html" with targets=asset_attention.updates.targets only %}
+    {% endif %}
+    {% if asset_attention.updates.entries %}
+      <ul>{% for update in asset_attention.updates.entries %}<li>{{ update.title|default:"Untitled update" }}{% for kb in update.kbs %} · <a href="https://support.microsoft.com/help/{{ kb|cut:'KB' }}">{{ kb }}</a>{% endfor %}{% if update.hidden %} · hidden in Windows Update{% endif %}</li>{% endfor %}</ul>
+    {% endif %}
+    <p>{{ asset_attention.updates.detail }}</p>
+    {% if asset_attention.updates.targets %}<a href="{% url 'intelligence' org.slug %}?asset={{ asset.pk }}">Review package fixes by CVE →</a>
+    {% else %}<a href="{{ asset_attention.updates_href }}">Review update evidence →</a>{% endif %}
+  </article>
+  <article class="asset-attention-card{% if asset_attention.has_affected %} needs-attention{% elif asset_attention.clear %} assessment-clear{% endif %}">
+    <h2>Vulnerabilities</h2>
+    <p class="asset-attention-value">
+      {% if asset.lifecycle != "active" %}Historical assessment for this asset
+      {% elif asset_attention.has_affected %}{{ asset_attention.reviews.affected_cves }} CVE{{ asset_attention.reviews.affected_cves|pluralize }} with affected evidence
+      {% elif asset_attention.clear %}✓ No open vulnerabilities in checked scope
+      {% else %}No affected CVEs established{% endif %}
+    </p>
+    {% if asset.lifecycle == "active" %}
+      {% if asset_attention.reviews.version_matches %}<p>{{ asset_attention.reviews.version_matches }} package{{ asset_attention.reviews.version_matches|pluralize }} with current affected-version matches.</p>{% endif %}
+      {% if asset_attention.reviews.saved %}<p>{{ asset_attention.reviews.saved }} saved affected assessment{{ asset_attention.reviews.saved|pluralize }}.</p>{% endif %}
+      {% if asset_attention.reviews.conflicts %}<p>Current version evidence conflicts with a saved assessment.</p>{% endif %}
+      {% if asset_attention.clear %}<p>{{ asset_attention.checked_packages }} packages covered by the current Linux evaluation.</p>{% endif %}
+      {% if asset_attention.progress %}<p class="assessment-progress">✓ {{ asset_attention.progress }} verified fix{{ asset_attention.progress|pluralize }} in the last 30 days, compared with prior package evidence.</p>{% endif %}
+      {% if asset_attention.has_affected %}
+      <p>Review the matched version or saved assessment and check the available fix.</p>
+      <p><a href="{% url 'intelligence' org.slug %}?asset={{ asset.pk }}&amp;state=affected">Review affected CVEs and fixes →</a></p>
+      {% endif %}
+      {% if asset_attention.reviews.assessment %}
+      <p>Some records still need an applicability decision. Review cases relevant to the installed software or its exposure.</p>
+      <p><a href="{% url 'intelligence' org.slug %}?asset={{ asset.pk }}&amp;state=assessment">Review applicability →</a></p>
+      {% elif not asset_attention.has_affected and not asset_attention.clear %}
+      <p>Assessment coverage is incomplete or unavailable. Check which installed software has current evidence.</p>
+      <p><a href="{% url 'software-coverage' org.slug %}?asset={{ asset.pk }}">Check software coverage →</a></p>
+      {% endif %}
+    {% endif %}
+    <a href="#findings">Saved review evidence ↓</a>
+  </article>
+</section>
+{% endif %}

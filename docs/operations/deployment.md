@@ -2,6 +2,17 @@
 
 For a fresh Ubuntu 24.04 systemd host/container, use the [native deployment guide](ubuntu24.md) and reviewed `deploy/ubuntu24` templates. It provides Gunicorn/Nginx/HTTPS, local PostgreSQL peer authentication and independent workers, with no lab seeds and registration closed until service mail is accepted. This is a tested initial deployment path, not completed operational/recovery/provider acceptance.
 
+Companies can run an instance for their own assets; a national CERT or CSIRT
+can operate one instance for multiple constituents with scoped organization
+membership and explicit visibility policy. CIRCL operates the Luxembourg
+reference instance. The native reference installer, environment, reverse
+proxy and optional ecosystem helpers contain Luxembourg-specific hostnames.
+For an independent deployment, review and adapt those settings before running
+the helper. Use your own public HTTPS origin, trusted certificate, auth
+provider, approved connector hosts and mail settings. Verify the configured
+origin before publishing clients, since the Windows and macOS downloads
+contain that origin. Configure only the integrations you operate.
+
 For the recommended complete Bearings + NetBox lab or an external backend, use [development-stack.md](development-stack.md). `python3 scripts/dev.py up` requires only Docker Compose and host Python. The minimal Compose workflow below remains supported separately.
 
 Use README for host-based development. `docker compose up --build` starts PostgreSQL 17 and the local Django development server; web and DB published ports bind to loopback only. Compose embeds a clearly local-only DB password and is not a production deployment. `docker compose down` preserves its database volume; `down -v` destroys it, so never run that against valuable data. No external service is needed for the synthetic slice.

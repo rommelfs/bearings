@@ -1,0 +1,28 @@
+<section id="macos-updates" aria-labelledby="macos-updates-heading">
+  <h2 id="macos-updates-heading">macOS and Homebrew updates</h2>
+  {% for group in macos_updates %}
+  <article>
+    <h3>{{ group.label }}</h3>
+    {% if group.current %}
+      <p>Checked {{ group.checked_at }}.</p>
+      {% if group.items %}
+      <table>
+        <thead><tr><th>Software</th><th>Installed</th><th>Available update</th></tr></thead>
+        <tbody>
+          {% for item in group.items %}
+            <tr><td>{{ item.name }}</td><td>{{ item.installed|default:"See installed software" }}</td><td>{{ item.available }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% elif group.source == "apple" %}<p>Apple Software Update reported no available update for this Mac.</p>
+      {% else %}<p>The local Homebrew catalog reported no outdated formulae.</p>{% endif %}
+    {% else %}
+      <p><strong>Current update availability is unknown.</strong>{% if group.checked_at %} Last check {{ group.checked_at }} ({{ group.status }}).{% endif %}</p>
+      {% if group.last_success %}<details><summary>Last successful observation</summary><p>{{ group.last_success.checked_at }} · build {{ group.last_success.build }}</p>
+        <ul>{% for item in group.last_success.items %}<li>{{ item.name }} → {{ item.available }}</li>{% empty %}<li>No updates were listed at that check.</li>{% endfor %}</ul>
+      </details>{% endif %}
+    {% endif %}
+    {% if group.source == "homebrew" %}<p>Based on the existing local formula catalog. Catalog freshness and cask updates are not verified.</p>{% endif %}
+  </article>
+  {% endfor %}
+</section>

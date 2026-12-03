@@ -48,7 +48,9 @@ class WorkerLaneTests(SimpleTestCase):
 
     def test_failed_source_refresh_does_not_stop_remaining_sources(self):
         calls = self.run_once("source-worker", CommandError("Synthetic source outage"))
-        self.assertEqual(calls, ["sync_netbox", "sync_mosp", "sync_vulnerabilities", "sync_misp"])
+        self.assertEqual(
+            calls, ["sync_netbox", "sync_mosp", "sync_vulnerabilities", "sync_software_releases", "sync_misp"]
+        )
 
 
 class MachineSortTests(FocusTests):

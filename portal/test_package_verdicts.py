@@ -189,7 +189,7 @@ class ExactUbuntuCaseTests(DistroTests):
         self.assertIn("might be affected", proof["vendor_comments"][0])
         self.assertNotIn("Exact native Debian/RPM comparison", finding.explanation)
         self.login()
-        response = self.client.get("/organizations/alpha/intelligence/")
+        response = self.client.get("/organizations/alpha/intelligence/", {"finding": finding.pk})
         self.assertContains(response, "Package affectedness unresolved")
         self.assertContains(response, "No affected/fixed version condition")
         self.assertNotContains(response, "Automated applicability: potential")
@@ -206,7 +206,7 @@ class ExactUbuntuCaseTests(DistroTests):
         self.assertTrue(finding.distro_match.snapshot["package_check"]["comparisons"][0]["matches"])
         self.assertEqual(finding.analyst_applicability, "unassessed")
         self.login()
-        response = self.client.get("/organizations/alpha/intelligence/")
+        response = self.client.get("/organizations/alpha/intelligence/", {"finding": finding.pk})
         self.assertContains(response, "Affected package version")
         save_browser_evidence("affected", response)
         self.relax()
@@ -217,7 +217,7 @@ class ExactUbuntuCaseTests(DistroTests):
         self.assertEqual(finding.distro_match.snapshot["package_check"]["verdict"], "fixed")
         self.assertEqual(finding.status, "new")
         self.assertEqual(finding.analyst_applicability, "unassessed")
-        response = self.client.get("/organizations/alpha/intelligence/")
+        response = self.client.get("/organizations/alpha/intelligence/", {"finding": finding.pk})
         self.assertContains(response, "includes the vendor fix")
         save_browser_evidence("fixed", response)
 
@@ -269,6 +269,13 @@ class ExactUbuntuCaseTests(DistroTests):
         self.assertEqual(summary["score"], 6.9)
         self.assertEqual(summary["severity"], "High")
         self.assertTrue(summary["vendor_priority"])
+
+        payload = Finding.objects.get().record.payload
+        payload["bearings_distro"]["severity"] = "negligible"
+        summary = vulnerability_summary(payload)
+        self.assertEqual(summary["severity"], "Negligible")
+        self.assertEqual(summary["score"], 6.9)
+        self.assertEqual(summary["priority_source"], "Ubuntu")
 
     def test_new_report_invalidates_context_but_identical_proof_does_not_reopen_review(self):
         self.enroll()

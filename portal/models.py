@@ -1,3 +1,4 @@
+import re
 import uuid
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -5,7 +6,7 @@ from django.db import models
 from django.db.models import Q, F
 from django.db.models.functions import Coalesce, Upper
 from django.utils import timezone
-from .distro_projection import DistroQueueProofV1
+from .distro_projection import DistroQueueProofV2, DistroVendorFixInputsV1
 
 
 class Organization(models.Model):
@@ -470,10 +471,59 @@ class Product(models.Model):
         ]
 
 
+class SoftwareReleaseSource(models.Model):
+    """Operator-reviewed exact software identity and a cached public release observation."""
+
+    identifier = models.CharField(max_length=255, unique=True)
+    adapter = models.CharField(
+        max_length=12,
+        blank=True,
+        choices=[
+            ("github", "GitHub releases"),
+            ("cask", "Homebrew cask catalog"),
+            ("store", "Mac App Store"),
+        ],
+    )
+    locator = models.CharField(max_length=150, blank=True)
+    cve_vendor = models.CharField(max_length=120, blank=True)
+    cve_product = models.CharField(max_length=120, blank=True)
+    cve_profile = models.CharField(
+        max_length=16,
+        blank=True,
+        choices=[
+            ("numeric", "Dotted numeric releases"),
+            ("numeric_v", "Dotted numeric releases with optional v prefix"),
+        ],
+    )
+    enabled = models.BooleanField(default=True)
+    version = models.CharField(max_length=120, blank=True, editable=False)
+    last_attempt = models.DateTimeField(null=True, editable=False)
+    checked_at = models.DateTimeField(null=True, editable=False)
+    error = models.BooleanField(default=False, editable=False)
+
+    def __str__(self):
+        return self.identifier
+
+    def clean(self):
+        from .software_releases import validate_source
+
+        validate_source(self)
+
+
 class ProductWatch(models.Model):
     product = models.OneToOneField(Product, on_delete=models.CASCADE, related_name="watch")
     vendor = models.CharField(max_length=120)
     product_key = models.CharField(max_length=120)
+    version_profile = models.CharField(
+        max_length=16,
+        choices=[
+            ("", "Default vendor rules"),
+            ("numeric", "Dotted numeric releases"),
+            ("numeric_v", "Dotted numeric releases with optional v prefix"),
+        ],
+        default="",
+        blank=True,
+    )
     source_url = models.URLField(max_length=250)
     enabled = models.BooleanField(default=True)
     interval_minutes = models.PositiveIntegerField(default=60)
@@ -630,14 +680,21 @@ class SourceRecord(models.Model):
         choices=[(v, v.title()) for v in ["critical", "high", "medium", "low", "none", "unknown"]],
     )
 
+    source_cvss = models.FloatField(null=True, editable=False, db_index=True)
+
+    def update_source_ratings(self):
+        from .presentation import vulnerability_summary
+
+        summary = vulnerability_summary(self.payload)
+        self.source_severity = summary["severity"].lower()
+        self.source_cvss = summary["score"]
+
     def save(self, *args, **kwargs):
         fields = kwargs.get("update_fields")
         if self._state.adding or fields is None or "payload" in fields:
-            from .presentation import vulnerability_summary
-
-            self.source_severity = vulnerability_summary(self.payload)["severity"].lower()
+            self.update_source_ratings()
             if fields is not None:
-                kwargs["update_fields"] = set(fields) | {"source_severity"}
+                kwargs["update_fields"] = set(fields) | {"source_severity", "source_cvss"}
         return super().save(*args, **kwargs)
 
     class Meta:
@@ -866,6 +923,9 @@ class NotificationDeliveryFinding(models.Model):
 class FlowIntelInstance(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=100, unique=True)
+    display_name = models.CharField(
+        max_length=100, blank=True, help_text="Name shown in Bearings for this FlowIntel connection."
+    )
     base_url = models.URLField(max_length=250)
     browser_url = models.URLField(max_length=250, blank=True)
     bearings_url = models.URLField(
@@ -879,6 +939,16 @@ class FlowIntelInstance(models.Model):
     allow_private = models.BooleanField(default=False)
 
     def __str__(self):
+        return self.display_label
+
+    @property
+    def display_label(self):
+        if self.display_name:
+            return self.display_name
+        if re.fullmatch(r"native-circl-[0-9a-f]{32}", self.name):
+            return "CIRCL FlowIntel"
+        if self.name == "bundled-flowintel":
+            return "FlowIntel development lab"
         return self.name
 
     @property
@@ -892,7 +962,6 @@ class FlowIntelInstance(models.Model):
         )
 
     def clean(self):
-        import re
         from urllib.parse import urlsplit
         from .connectors.http import ConnectorError, validate_base
 
@@ -935,6 +1004,9 @@ class FlowIntelCase(models.Model):
     instance = models.ForeignKey(FlowIntelInstance, on_delete=models.PROTECT)
     finding = models.ForeignKey(Finding, on_delete=models.PROTECT, related_name="flowintel_cases")
     creator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    remediation_batch = models.OneToOneField(
+        NotificationBatch, null=True, blank=True, on_delete=models.PROTECT, related_name="remediation_case"
+    )
     snapshot = models.JSONField()
     fingerprint = models.CharField(max_length=64)
     title = models.CharField(max_length=240)
@@ -954,7 +1026,11 @@ class FlowIntelCase(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["instance", "finding"], name="unique_flowintel_finding"),
+            models.UniqueConstraint(
+                fields=["instance", "finding"],
+                condition=Q(remediation_batch__isnull=True),
+                name="unique_flowintel_finding",
+            ),
             models.UniqueConstraint(
                 fields=["instance", "remote_id"],
                 condition=Q(remote_id__isnull=False),
@@ -989,6 +1065,13 @@ class FlowIntelTask(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["case", "step"], name="unique_flowintel_step")]
+
+
+class RemediationReservation(models.Model):
+    """A claimed host/CVE/action identity shared by both planning entry points."""
+
+    fingerprint = models.CharField(max_length=64, unique=True)
+    case = models.ForeignKey(FlowIntelCase, on_delete=models.PROTECT, related_name="remediation_reservations")
 
 
 class AssetIssue(models.Model):
@@ -1847,8 +1930,15 @@ class MISPInstance(models.Model):
     allow_private = models.BooleanField(default=False)
     refresh_minutes = models.PositiveIntegerField(default=5)
     max_age_minutes = models.PositiveIntegerField(default=10)
+    lookback_days = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="Event modification window in days (1–365). Blank allows an unfiltered staff refresh.",
+    )
+    cache_window_start = models.DateTimeField(null=True, blank=True, editable=False)
     last_attempt = models.DateTimeField(null=True, blank=True)
     last_success = models.DateTimeField(null=True, blank=True)
+    cache_observed_at = models.DateTimeField(null=True, blank=True, editable=False)
     error = models.CharField(max_length=250, blank=True)
     generation = models.UUIDField(null=True, blank=True, editable=False)
     syncing_until = models.DateTimeField(null=True, blank=True, editable=False)
@@ -1868,6 +1958,8 @@ class MISPInstance(models.Model):
             ) from None
         if not re.fullmatch(r"MISP_[A-Z0-9_]*TOKEN", self.token_env_var):
             raise ValidationError("Use a server-side MISP_*TOKEN credential reference")
+        if self.lookback_days is not None and not 1 <= self.lookback_days <= 365:
+            raise ValidationError("Set the MISP event window to 1–365 days")
         if not 5 <= self.refresh_minutes <= 60 or not self.refresh_minutes <= self.max_age_minutes <= 60:
             raise ValidationError("Refresh must be 5–60 minutes and maximum cache age refresh–60 minutes")
         if self.organization_id and (self.credential_kind != "encrypted" or not self.server_id):
@@ -1918,6 +2010,14 @@ class MISPInstance(models.Model):
                 name="personal_customer_misp_connection",
             )
         ]
+
+
+class MISPRefresh(models.Model):
+    """Restricted, unpublished pages; owned by the source lock and never served by views."""
+
+    source = models.OneToOneField(MISPInstance, on_delete=models.CASCADE, primary_key=True)
+    started_at = models.DateTimeField(db_index=True)
+    state = models.JSONField(editable=False)
 
 
 class MISPEvent(models.Model):
@@ -2181,6 +2281,8 @@ class AgentDevice(models.Model):
     created_at = models.DateTimeField(default=timezone.now)
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True, blank=True)
+    uninstall_requested_at = models.DateTimeField(null=True, blank=True)
+    uninstall_acknowledged_at = models.DateTimeField(null=True, blank=True)
     last_sequence = models.PositiveBigIntegerField(default=0)
     daily_bytes = models.PositiveBigIntegerField(default=0)
     daily_reports = models.PositiveIntegerField(default=0)
@@ -2193,6 +2295,15 @@ class AgentDevice(models.Model):
     last_received_at = models.DateTimeField(null=True, blank=True)
     last_observed_at = models.DateTimeField(null=True, blank=True)
     last_complete_at = models.DateTimeField(null=True, blank=True)
+    inventory_admitted_sequence = models.PositiveBigIntegerField(null=True, editable=False)
+    inventory_baseline_id = models.UUIDField(null=True, editable=False)
+    inventory_baseline_gaps = models.JSONField(default=list, blank=True)
+    inventory_success_at = models.DateTimeField(null=True, blank=True)
+    inventory_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
+    inventory_verified_at = models.DateTimeField(null=True, blank=True)
+    inventory_changed_at = models.DateTimeField(null=True, blank=True)
+    inventory_capture_at = models.DateTimeField(null=True, blank=True)
+    inventory_capture_gaps = models.JSONField(default=list, blank=True)
     reported_network = models.JSONField(default=dict, blank=True)
     os = models.JSONField(default=dict, blank=True)
     services = models.JSONField(default=list, blank=True)
@@ -2221,11 +2332,37 @@ class AgentDevice(models.Model):
             )
         ]
 
+    def uninstall_offer_open(self, at=None):
+        from datetime import timedelta
+
+        at = at or timezone.now()
+        return bool(self.uninstall_requested_at and at - self.uninstall_requested_at <= timedelta(days=30))
+
+    @property
+    def inventory_gap_labels(self):
+        from .agent_protocol import MACOS_INVENTORY_GAPS
+
+        return [
+            "macOS software coverage (source unspecified)"
+            if source == "packages" and self.os.get("id") == "macos"
+            else MACOS_INVENTORY_GAPS.get(source, source)
+            for source in self.inventory_capture_gaps
+        ]
+
+    @property
+    def inventory_is_applied(self):
+        sequence = self.inventory_admitted_sequence
+        return self.applied_sequence == (self.last_sequence if sequence is None else sequence)
+
+    @property
+    def inventory_fresh_at(self):
+        return self.inventory_verified_at or self.last_observed_at
+
     @property
     def stale(self):
         from datetime import timedelta
 
-        return not self.last_observed_at or self.last_observed_at < timezone.now() - timedelta(hours=12)
+        return not self.inventory_fresh_at or self.inventory_fresh_at < timezone.now() - timedelta(hours=12)
 
     @property
     def runtime_services(self):
@@ -2297,7 +2434,17 @@ class AgentComponent(models.Model):
     def stale(self):
         from datetime import timedelta
 
-        return self.observed_at < timezone.now() - timedelta(hours=12)
+        if self.package_identity.get("identity_unverified"):
+            return True
+        cutoff = timezone.now() - timedelta(hours=12)
+        if self.observed_at >= cutoff:
+            return False
+        device = self.device
+        return not (
+            self.last_report_id == device.inventory_baseline_id
+            and device.inventory_verified_at
+            and device.inventory_verified_at >= cutoff
+        )
 
     class Meta:
         indexes = [
@@ -2364,13 +2511,17 @@ class DistroMatch(models.Model):
     input_hash = models.CharField(max_length=64)
     snapshot = models.JSONField(default=dict)
     queue_proof = models.GeneratedField(
-        expression=DistroQueueProofV1("snapshot"), output_field=models.JSONField(), db_persist=True
+        expression=DistroQueueProofV2("snapshot"), output_field=models.JSONField(), db_persist=True
+    )
+    vendor_fix_inputs = models.GeneratedField(
+        expression=DistroVendorFixInputsV1("snapshot"), output_field=models.JSONField(), db_persist=True
     )
     evaluated_at = models.DateTimeField(default=timezone.now)
     review_required = models.BooleanField(default=True)
 
     @property
     def inputs_changed(self):
+        """Check an in-memory match, including edits that have not been saved."""
         from . import distro_cves, distro_results, distro_sources
 
         from .ubuntu_status import proof_current
@@ -2402,7 +2553,7 @@ class DistroMatch(models.Model):
             or not self.component.device.enabled
             or self.component.device.expires_at <= timezone.now()
             or self.component.device.distro_requested
-            or self.component.device.last_sequence != self.component.device.applied_sequence
+            or not self.component.device.inventory_is_applied
             or self.component.device.distro_summary.get("state")
             in {"error", "pending", "stale", "unsupported"}
         )

@@ -20,6 +20,7 @@ JOBS = [
     ("sync_netbox", {"all": True, "due": True}),
     ("sync_mosp", {"all": True, "due": True}),
     ("sync_vulnerabilities", {"due": True, "limit": 2}),
+    ("sync_software_releases", {"limit": 2}),
     ("sync_misp", {"all": True, "due": True, "limit": 1}),
 ]
 

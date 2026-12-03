@@ -13,7 +13,7 @@ from .access import require
 from .circl_views import private_response
 from .connectors.http import ConnectorError
 from .models import Organization, MISPServer, MISPInstance
-from .misp_customer import connect, disconnect
+from .misp_customer import connect, disconnect, set_window
 from .misp_credentials import encryption_ready
 
 
@@ -60,7 +60,8 @@ def connections(request):
     if not encryption_ready():
         form.fields["api_key"].disabled = True
     if request.method == "POST":
-        if request.POST.get("action") == "disconnect":
+        action = request.POST.get("action")
+        if action in {"disconnect", "set-window"}:
             identity = request.POST.get("source", "")
             if (
                 not identity.isascii()
@@ -75,13 +76,25 @@ def connections(request):
                 owner=request.user,
                 organization__isnull=False,
             )
+            if action == "set-window":
+                require(source.enabled)
+                try:
+                    days = forms.IntegerField(min_value=1, max_value=365).clean(request.POST.get("days"))
+                    set_window(request.user, source.pk, days)
+                except ValidationError:
+                    messages.error(request, "Enter an event window from 1 to 365 days.")
+                except MISPInstance.DoesNotExist:
+                    raise Http404 from None
+                else:
+                    messages.success(request, "Event window saved. A fresh MISP scan is queued.")
+                return redirect("misp-connections")
             disconnect(request.user, source.pk)
             messages.success(
                 request,
                 "Personal MISP connection disabled and its encrypted key removed. Other users’ connections are unchanged.",
             )
             return redirect("misp-connections")
-        if request.POST.get("action") != "connect":
+        if action != "connect":
             require(False)
         if form.is_valid():
             try:

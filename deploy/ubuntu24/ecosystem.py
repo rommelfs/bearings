@@ -6,6 +6,7 @@ certificates and a healthy local IdP; it preserves existing Bearings environment
 """
 
 import argparse
+from contextlib import contextmanager
 import base64
 import fcntl
 import hashlib
@@ -36,6 +37,7 @@ CONFIG = Path("/etc/bearings/ecosystem")
 APPS = Path("/opt/bearings-services")
 CLIENT_RELEASES = Path("/var/www/bearings/client-builds")
 BEARINGS_ENV = Path("/etc/bearings/bearings.env")
+OPERATOR_LOCK = Path("/etc/bearings/ecosystem.lock")
 ISSUER = "https://sso.bearings.circl.lu/realms/bearings"
 HOSTS = {name: name + ".bearings.circl.lu" for name in ("netbox", "flowintel", "sso")}
 USERS = {name: "bearings_" + name for name in ("netbox", "flowintel", "keycloak")}
@@ -112,20 +114,20 @@ def client_server(current):
     return values[0]
 
 
-def windows_release_key(current):
+def client_release_key(current, target):
     """One stable operator trust anchor; losing it requires recovery, never rotation."""
     directory(CONFIG)
-    key = CONFIG / "windows-release.key"
-    previous = re.findall(r"(?m)^BEARINGS_WINDOWS_CLIENT_DIR=(.*)$", current)
+    key = CONFIG / f"{target}-release.key"
+    previous = re.findall(rf"(?m)^BEARINGS_{target.upper()}_CLIENT_DIR=(.*)$", current)
     values = shlex.split(previous[0]) if len(previous) == 1 else []
     manifest = Path(values[0]) / "update.json" if len(values) == 1 else None
     if key.exists() or key.is_symlink():
         seed = base64.b64decode(protected_read(key).strip(), validate=True)
         if len(seed) != 32:
-            raise ValueError("Invalid Windows release key; restore the protected backup")
+            raise ValueError(f"Invalid {target} release key; restore the protected backup")
     else:
         if manifest is not None and manifest.exists():
-            raise ValueError("Windows release key missing; restore its protected backup before publishing")
+            raise ValueError(f"{target} release key missing; restore its protected backup before publishing")
         fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as stream:
             stream.write(base64.b64encode(secrets.token_bytes(32)).decode("ascii") + "\n")
@@ -134,8 +136,149 @@ def windows_release_key(current):
     return key, manifest if manifest is not None and manifest.exists() else None
 
 
-def prepare_clients(*, restart=True):
-    """Build both release sets before switching their environment pointers together."""
+def windows_release_key(current):
+    return client_release_key(current, "windows")
+
+
+def stage_macos_release(source, output, server, key, previous):
+    args = [
+        ROOT / ".venv/bin/python",
+        ROOT / "scripts/stage_macos_client.py",
+        "--source",
+        source,
+        "--server",
+        server,
+        "--signing-key",
+        key,
+        "--output",
+        output,
+    ]
+    if previous is not None:
+        args += ["--previous-manifest", previous]
+    run(args, cwd=ROOT)
+    output.chmod(0o755)
+    for path in output.iterdir():
+        path.chmod(0o644)
+
+
+def enable_macos_release():
+    for name in ("macos-signer", "macos-signer.key", "macos-signer.known_hosts", "macos-release.key"):
+        protected_read(CONFIG / name)
+    for suffix in ("service", "timer"):
+        name = "bearings-macos-release." + suffix
+        write(Path("/etc/systemd/system") / name, (TEMPLATES / name).read_text(), mode=0o644)
+    run(["systemctl", "daemon-reload"])
+    run(["systemctl", "enable", "--now", "bearings-macos-release.timer"])
+
+
+@contextmanager
+def macos_publication_lock():
+    fd = os.open(OPERATOR_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "rb"):
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+
+
+def macos_revision():
+    if run(["git", "status", "--porcelain"], cwd=ROOT, capture=True).stdout.strip():
+        raise ValueError("Publish only the clean deployed Bearings revision")
+    return run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture=True).stdout.strip()
+
+
+def publish_macos():
+    destination = protected_read(CONFIG / "macos-signer").strip()
+    identity = CONFIG / "macos-signer.key"
+    known_hosts = CONFIG / "macos-signer.known_hosts"
+    for path in (identity, known_hosts, CONFIG / "macos-release.key"):
+        protected_read(path)
+    with macos_publication_lock():
+        revision = macos_revision()
+        current = protected_read(BEARINGS_ENV)
+        origin = client_server(current)
+        key, previous = client_release_key(current, "macos")
+        if previous is not None:
+            receipt = previous.with_name("source-revision")
+            if receipt.exists() and receipt.read_text().strip() == revision:
+                return
+    directory(CLIENT_RELEASES, mode=0o755)
+    release = Path(tempfile.mkdtemp(prefix="macos-", dir=CLIENT_RELEASES))
+    try:
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "signed-release"
+            options = [
+                "--destination",
+                destination,
+                "--identity",
+                identity,
+                "--known-hosts",
+                known_hosts,
+                "--revision",
+                revision,
+                "--origin",
+                origin,
+                "--output",
+                source,
+            ]
+            if previous is not None:
+                options += ["--previous", previous]
+            run([sys.executable, ROOT / "scripts/macos_signing.py", "fetch", *options], cwd=ROOT)
+            with macos_publication_lock():
+                current = protected_read(BEARINGS_ENV)
+                _, latest = client_release_key(current, "macos")
+                if macos_revision() != revision or client_server(current) != origin or latest != previous:
+                    raise ValueError("Server revision or release changed; the timer will retry publication")
+                output = release / "macos"
+                stage_macos_release(source, output, origin, key, previous)
+                write(output / "source-revision", revision + "\n", mode=0o644)
+                release.chmod(0o755)
+                write(BEARINGS_ENV, merge_environment(current, {"BEARINGS_MACOS_CLIENT_DIR": str(output)}))
+                try:
+                    run(["systemctl", "try-restart", "bearings-web"])
+                except subprocess.CalledProcessError:
+                    write(BEARINGS_ENV, current)
+                    run(["systemctl", "start", "bearings-web"])
+                    raise
+    except Exception:
+        shutil.rmtree(release)
+        raise
+    print("Notarized macOS client release published.")
+
+
+def has_notarized_macos_release(manifest):
+    if manifest is None:
+        return False
+    with manifest.open("rb") as stream:
+        raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Published macOS manifest exceeds its size limit")
+    return json.loads(raw).get("schema") == "bearings.macos-release-envelope.v2"
+
+
+def build_unsigned_macos(compiler, output, origin, key, previous, *, env):
+    args = [
+        ROOT / ".venv/bin/python",
+        ROOT / "scripts/build_macos_client.py",
+        "--go",
+        compiler,
+        "--server",
+        origin,
+        "--signing-key",
+        key,
+        "--unsigned",
+        "--output",
+        output,
+    ]
+    if previous is not None:
+        args += ["--previous-manifest", previous]
+    run(args, cwd=ROOT, env=env)
+    output.chmod(0o755)
+
+
+def prepare_clients(*, restart=True, macos_release=None, platform_target="all"):
+    """Build the selected release sets before switching their environment pointers together."""
+    if platform_target not in {"all", "macos"}:
+        raise ValueError("Choose all client builds or macOS only")
+    other_targets = ("linux", "windows") if platform_target == "all" else ()
     if run(["git", "status", "--porcelain"], cwd=ROOT, capture=True).stdout.strip():
         raise ValueError(
             "Publish only a clean reviewed checkout; keep downloaded installers outside the repository"
@@ -159,17 +302,20 @@ def prepare_clients(*, restart=True):
                 "GOPROXY": "https://proxy.golang.org",
                 "GOSUMDB": "sum.golang.org",
             }
-            for target in ("linux", "windows"):
+            server = None
+            for target in other_targets:
                 server_args = []
-                if target == "windows":
-                    server = client_server(protected_read(BEARINGS_ENV))
-                    key, previous = windows_release_key(protected_read(BEARINGS_ENV))
+                if target != "linux":
+                    current = protected_read(BEARINGS_ENV)
+                    if server is None:
+                        server = client_server(current)
+                    key, previous = windows_release_key(current)
                     server_args = ["--server", server, "--signing-key", key]
                     if previous is not None:
                         server_args += ["--previous-manifest", previous]
                 run(
                     [
-                        ROOT / ".venv/bin/python" if target == "windows" else sys.executable,
+                        ROOT / ".venv/bin/python" if target != "linux" else sys.executable,
                         ROOT / f"scripts/build_{target}_client.py",
                         "--go",
                         compiler,
@@ -180,21 +326,38 @@ def prepare_clients(*, restart=True):
                     cwd=ROOT,
                     env=build_env,
                 )
-        for path in (release / "linux", release / "windows"):
-            path.chmod(0o755)
-        for path in (release / "windows").iterdir():
-            path.chmod(0o644)
+            current = protected_read(BEARINGS_ENV)
+            if server is None:
+                server = client_server(current)
+            if client_server(current) != server:
+                raise ValueError("BEARINGS_PUBLIC_URL changed during the client build. Retry publication.")
+            macos_path = None
+            if macos_release is not None:
+                key, previous = client_release_key(current, "macos")
+                stage_macos_release(Path(macos_release).resolve(), release / "macos", server, key, previous)
+                macos_path = str(release / "macos")
+            else:
+                key, previous = client_release_key(current, "macos")
+                if not has_notarized_macos_release(previous):
+                    build_unsigned_macos(compiler, release / "macos", server, key, previous, env=build_env)
+                    macos_path = str(release / "macos")
+        for target in other_targets:
+            (release / target).chmod(0o755)
+            if target != "linux":
+                for path in (release / target).iterdir():
+                    path.chmod(0o644)
         release.chmod(0o755)
         current = protected_read(BEARINGS_ENV)
         if client_server(current) != server:
             raise ValueError("BEARINGS_PUBLIC_URL changed during the client build. Retry publication.")
-        updated = merge_environment(
-            current,
-            {
-                "BEARINGS_LINUX_CLIENT_DIR": str(release / "linux"),
-                "BEARINGS_WINDOWS_CLIENT_DIR": str(release / "windows"),
-            },
-        )
+        paths = {f"BEARINGS_{target.upper()}_CLIENT_DIR": str(release / target) for target in other_targets}
+        if macos_path is not None:
+            paths["BEARINGS_MACOS_CLIENT_DIR"] = macos_path
+        if not paths:
+            shutil.rmtree(release)
+            print("Existing notarized macOS downloads retained.")
+            return
+        updated = merge_environment(current, paths)
         directory(CONFIG)
         backup = CONFIG / "bearings-before-client-builds.env"
         if not backup.exists():
@@ -210,7 +373,17 @@ def prepare_clients(*, restart=True):
             write(BEARINGS_ENV, current)
             run(["systemctl", "restart", "bearings-web"])
             raise
-    print("Linux and Windows downloads prepared for /downloads/linux/ and /downloads/windows/.")
+    if (CONFIG / "macos-signer").exists():
+        try:
+            enable_macos_release()
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"Could not configure the macOS release timer: {exc}", file=sys.stderr)
+    if other_targets:
+        print("Linux and Windows downloads prepared.")
+    if macos_release is not None:
+        print("Notarized macOS downloads prepared.")
+    elif (release / "macos").exists():
+        print("macOS downloads prepared without Apple signing.")
 
 
 def prepare_linux_client():
@@ -1271,11 +1444,22 @@ def main():
         help="Explicitly omit inner mount sandbox for constrained LXC",
     )
     sub.add_parser("activate")
+    sub.add_parser("enable-macos-release", help="Enable the automatic notarized macOS release timer")
+    sub.add_parser("publish-macos", help="Run one automatic macOS release check")
     sub.add_parser("credentials")
     client_build = sub.add_parser(
         "prepare-clients",
         aliases=["prepare-linux-client"],
-        help="Build and publish reviewed Linux and Windows client artifacts",
+        help="Build and publish reviewed client artifacts",
+    )
+    client_build.add_argument(
+        "--macos-release", type=Path, help="Import an approved notarized macOS release directory"
+    )
+    client_build.add_argument(
+        "--platform",
+        choices=("all", "macos"),
+        default="all",
+        help="Build only the macOS downloads and retain the Linux and Windows releases",
     )
     client_build.add_argument("--no-restart", action="store_true", help="Leave web restart to the upgrade")
     mail = sub.add_parser("configure-mail", help="Stage the approved CIRCL relay without enabling delivery")
@@ -1358,11 +1542,19 @@ def main():
     ]:
         raise ValueError("Existing native production Bearings settings required")
     os.umask(0o022)  # Public code/dependencies stay readable even from a root shell with umask 077.
+    if args.action == "publish-macos":
+        publish_macos()
+        return
     # A single operator operation at a time, including management and activation.
-    descriptor = os.open("/etc/bearings/ecosystem.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    descriptor = os.open(OPERATOR_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if args.action == "enable-macos-release":
+        enable_macos_release()
+        return
     if args.action in {"prepare-clients", "prepare-linux-client"}:
-        prepare_clients(restart=not args.no_restart)
+        prepare_clients(
+            restart=not args.no_restart, macos_release=args.macos_release, platform_target=args.platform
+        )
         return
     if args.action == "install":
         state = initialize(args)

@@ -206,6 +206,16 @@ class SSOTests(tests.Fixture):
         self.assertIn("django;dur=125.0", timing)
         self.http.assert_not_called()
 
+    def test_browser_cookie_reuses_persisted_sso_session_across_request_handlers(self):
+        self.start()
+        self.finish()
+        self.http.reset_mock()
+        independent_handler = Client()
+        independent_handler.cookies.update(self.client.cookies)
+        self.assertEqual(independent_handler.get("/issues/").status_code, 200)
+        self.assertEqual(int(independent_handler.session[auth.SESSION_KEY]), self.admin.pk)
+        self.http.assert_not_called()
+
     def test_revoked_disabled_and_expired_sessions_end_without_changing_local_password_access(self):
         self.admin.set_password("synthetic-local-emergency-password")
         self.admin.save()

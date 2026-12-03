@@ -1,6 +1,7 @@
 """Public, fixed-name distribution of operator-built client artifacts; public artifacts and private, organization-scoped rollout controls."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import stat
@@ -12,7 +13,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods
 from django.views.decorators.cache import never_cache
-from .access import organizations_for, require
+from .access import require
+from .models import Organization
 from . import agent_fleet_views
 from .agent_enrollment_codes import trusted_origin
 
@@ -37,6 +39,18 @@ WINDOWS_ARTIFACTS = {
     **{filename: 32 * 1024 * 1024 for _, _, filename in WINDOWS_PACKAGES},
     "bearings-windows-source.zip": 32 * 1024 * 1024,
     "SHA256SUMS": 16384,
+}
+
+
+MACOS_PACKAGES = (
+    ("Apple Silicon", "bearings-macos-arm64.zip"),
+    ("Intel", "bearings-macos-amd64.zip"),
+)
+MACOS_ARTIFACTS = {
+    **{filename: 32 * 1024 * 1024 for _, filename in MACOS_PACKAGES},
+    "bearings-macos-source.zip": 32 * 1024 * 1024,
+    "SHA256SUMS": 16384,
+    "update.json": 65536,
 }
 
 
@@ -71,12 +85,25 @@ def _complete_release(opener, files):
 
 
 def _rollout_organizations(request):
-    organizations = organizations_for(request.user)
+    organizations = Organization.objects.filter(merged_into__isnull=True)
     if not request.user.is_authenticated or not request.user.is_active:
         organizations = organizations.none()
     elif not request.user.is_superuser:
         organizations = organizations.filter(membership__user=request.user, membership__role="admin")
     return organizations.order_by("name", "pk")
+
+
+def rollout_navigation(request, company):
+    """Only link to controls within the same scope as the administration view."""
+    if not request.user.is_authenticated or not request.user.is_active:
+        return {}
+    organizations = _rollout_organizations(request)
+    if company:
+        organizations = organizations.filter(pk=company.pk)
+    return {
+        "client_rollout_allowed": request.user.is_superuser or organizations.exists(),
+        "client_rollout_slug": company.slug if company else "",
+    }
 
 
 @require_GET
@@ -177,6 +204,48 @@ def windows_artifact(request, name):
     if name not in WINDOWS_ARTIFACTS or not _complete_release(_open_windows, WINDOWS_ARTIFACTS):
         raise Http404
     return _download(_open_windows, name)
+
+
+def _open_macos(name):
+    return _open(name, settings.MACOS_CLIENT_DOWNLOAD_DIR, MACOS_ARTIFACTS)
+
+
+def _macos_release_kind():
+    if not _complete_release(_open_macos, MACOS_ARTIFACTS):
+        return ""
+    try:
+        with _open_macos("update.json") as manifest:
+            schema = json.load(manifest).get("schema")
+            return {
+                "bearings.macos-release-envelope.v2": "notarized",
+                "bearings.macos-unsigned-envelope.v1": "unsigned",
+            }.get(schema, "")
+    except (ValueError, AttributeError, Http404, OSError):
+        return ""
+
+
+@never_cache
+@require_GET
+def macos(request):
+    return render(
+        request,
+        "portal/macos_client_downloads.html",
+        {
+            "release_kind": _macos_release_kind(),
+            "packages": MACOS_PACKAGES,
+            **rollout_navigation(request, None),
+        },
+    )
+
+
+@require_GET
+def macos_artifact(request, name):
+    if name not in MACOS_ARTIFACTS or not _macos_release_kind():
+        raise Http404
+    response = _download(_open_macos, name)
+    if name == "update.json":
+        response["Content-Type"] = "application/json"
+    return response
 
 
 def _download(opener, name):

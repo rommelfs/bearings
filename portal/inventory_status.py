@@ -2,6 +2,8 @@
 
 from django.utils import timezone
 
+from .agent_freshness import recent_component
+
 
 def synchronization_status(asset, device):
     source = asset.source
@@ -52,6 +54,12 @@ def synchronization_status(asset, device):
                 "detail": "The client credential is revoked or expired.",
                 "tone": "warning",
             }
+        elif device.inventory_capture_gaps:
+            client = {
+                "label": "Inventory check incomplete",
+                "detail": "Last check could not verify " + ", ".join(device.inventory_gap_labels) + ".",
+                "tone": "warning",
+            }
         elif not device.last_observed_at:
             client = {
                 "label": "Waiting for first report",
@@ -61,7 +69,7 @@ def synchronization_status(asset, device):
         elif device.stale:
             client = {
                 "label": "Reports outdated",
-                "detail": "The last processed observation is more than 12 hours old.",
+                "detail": "The last verified inventory is more than 12 hours old.",
                 "tone": "warning",
             }
         else:
@@ -70,6 +78,10 @@ def synchronization_status(asset, device):
                 "detail": "Software observations are available. CVE matching coverage is shown with the software.",
                 "tone": "good",
             }
+    if active and device.os.get("id") == "macos":
+        client["unresolved"] = device.components.filter(
+            recent_component(), missing_since__isnull=True, package_identity__has_key="review"
+        ).count()
     export = {
         "label": "Not configured",
         "detail": "A writable NetBox connection and an explicit export policy are required.",

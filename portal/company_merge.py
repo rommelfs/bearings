@@ -46,7 +46,15 @@ BACKGROUND_FIELDS = {
         "import_summary",
     },
     "InventoryReviewPolicy": {"next_reminder_at"},
-    "MISPInstance": {"last_attempt", "last_success", "error", "generation", "syncing_until"},
+    "MISPInstance": {
+        "last_attempt",
+        "last_success",
+        "cache_observed_at",
+        "cache_window_start",
+        "error",
+        "generation",
+        "syncing_until",
+    },
 }
 
 
@@ -269,7 +277,7 @@ def merge(actor, ticket):
     except signing.BadSignature:
         raise ValidationError("Merge preview expired; prepare a new preview") from None
     require(data["actor"] == actor.pk)
-    from .models import NationalState
+    from .models import MISPRefresh, NationalState
 
     list(
         NationalState.objects.select_for_update()
@@ -323,6 +331,8 @@ def merge(actor, ticket):
             syncing_until=None,
             error="Company archived by reviewed merge; owner must reconnect under the retained company",
         )
+    if retired_misp:
+        MISPRefresh.objects.filter(source_id__in=retired_misp).delete()
     source_inventory = InventorySource.objects.filter(organization=source).first()
     target_inventory = InventorySource.objects.filter(organization=target).first()
     if source_inventory and not target_inventory:

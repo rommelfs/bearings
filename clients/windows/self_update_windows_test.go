@@ -264,3 +264,76 @@ func TestSelfUpdateActivationWhileBootstrapRuns(t *testing.T) {
 		t.Fatal("bootstrap did not survive activation")
 	}
 }
+
+func TestSelfUpdateRemovalKeepsUnrelatedFiles(t *testing.T) {
+	root := t.TempDir()
+	programDir, stateDir := filepath.Join(root, "program"), filepath.Join(root, "state")
+	for _, dir := range []string{programDir, stateDir} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	program := filepath.Join(programDir, "bearings-windows.exe")
+	release := filepath.Join(programDir, "bearings-windows-release-123-"+strings.Repeat("a", 64)+".exe")
+	activation := filepath.Join(programDir, activationName)
+	protected := filepath.Join(stateDir, "state.dpapi")
+	unrelated := filepath.Join(programDir, "bearings-windows-release-local-copy.exe")
+	raw := []byte("synthetic uninstall fixture")
+	for _, path := range []string{program, release, activation, protected, unrelated} {
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := reporterTask{
+		program: program, scheduler: filepath.Join(system, "schtasks.exe"),
+		name: "Bearings fixture " + digest([]byte(root))[:12],
+	}
+	if err := removeWindowsInstallation(task, stateDir, digest(raw), 0, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{program, release, activation, stateDir} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected %s to be removed: %v", filepath.Base(path), err)
+		}
+	}
+	if kept, err := os.ReadFile(unrelated); err != nil || !bytes.Equal(kept, raw) {
+		t.Fatalf("unrelated file changed: %v", err)
+	}
+}
+
+func TestSelfUpdateBootstrapArchiveDPAPI(t *testing.T) {
+	dir := t.TempDir()
+	s, err := openStore(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	key := s.state.publicKey()
+	attempt := &rolloutState{Server: "https://bearings.example", Fleet: identifier(), RequestID: identifier()}
+	s.state.Rollout = attempt
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveBootstrapArchive(*attempt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.archiveBootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.load(filepath.Join(dir, "state.dpapi"), false); err != nil || s.state.publicKey() != key || s.state.Rollout != nil {
+		t.Fatalf("protected state did not preserve the existing key and clear the attempt: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".bearings-bootstrap-"+attempt.RequestID+".dpapi"))
+	if err != nil || bytes.Contains(raw, []byte(attempt.RequestID)) {
+		t.Fatal("archive is missing or unprotected")
+	}
+	plain, err := protect(raw, true)
+	var saved rolloutState
+	if err != nil || json.Unmarshal(plain, &saved) != nil || saved != *attempt {
+		t.Fatal("protected archive did not retain the exact pending attempt")
+	}
+}

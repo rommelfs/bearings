@@ -17,6 +17,37 @@ from http_message_signatures import HTTPMessageVerifier, HTTPSignatureKeyResolve
 MAX_BYTES = 1_000_000
 MAX_COMPONENTS = 5000
 TAG = "bearings.agent.v1"
+MACOS_SCOPE = "macos-machine"
+MACOS_MANAGER = "mac-app"
+COMPACT_SCOPES = {"system-packages", MACOS_SCOPE}
+COMPLETE_SCOPES = COMPACT_SCOPES | {"windows-machine"}
+HOMEBREW_TAP = r"[a-z0-9][a-z0-9_-]{0,62}/[a-z0-9][a-z0-9_.-]{0,62}"
+MACOS_ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
+MACOS_COMPONENT = re.compile(
+    rf"mac-app:(?:os|(?:unidentified|directory):[0-9a-f]{{64}}|receipt:{MACOS_ID}|bundle:{MACOS_ID}:[0-9a-f]{{64}}|"
+    rf"brew:[a-z0-9][a-z0-9+._@-]{{0,127}}:[0-9a-f]{{64}})"
+)
+MACOS_UNRESOLVED = {
+    "unidentified": "App metadata read; bundle identity needs review",
+    "directory": "App directory observed; bundle metadata unavailable",
+}
+
+
+def macos_bundle_location(key):
+    parts = key.split(":")
+    if len(parts) >= 3 and parts[0] == MACOS_MANAGER and parts[1] in {"bundle", *MACOS_UNRESOLVED}:
+        return parts[-1]
+    return None
+
+
+INVENTORY_CHECK = "bearings.agent.inventory-check.v1"
+INVENTORY_GAPS = {"packages", "network", "applications"}
+MACOS_INVENTORY_GAPS = {
+    "macos-applications": "installed macOS applications",
+    "macos-system-applications": "macOS system applications",
+    "macos-installer-receipts": "macOS installer receipts",
+    "macos-homebrew": "Homebrew packages",
+}
 COVERED = ("@method", "@path", "@authority", "content-digest", "content-type", "x-bearings-key")
 
 
@@ -142,10 +173,44 @@ def text(value, length, pattern=None):
 
 def package_scope(name, scope):
     return (
-        scope in {"system-packages", "windows-machine"}
+        scope in COMPLETE_SCOPES
         or scope == "nginx-packages"
         and (name == "nginx" or name.startswith(("nginx-", "libnginx-mod-")))
     )
+
+
+def observation_time(data):
+    if type(data["sequence"]) is not int or not 1 <= data["sequence"] <= 2**63 - 1:
+        raise ValueError("Invalid sequence")
+    identifier(data["report_id"])
+    observed = parse_datetime(data["observed_at"])
+    if not observed or timezone.is_naive(observed) or observed > timezone.now() + timedelta(minutes=5):
+        raise ValueError("Invalid observation time")
+    return observed
+
+
+def inventory_gaps(values, allowed=INVENTORY_GAPS):
+    if (
+        not isinstance(values, list)
+        or len(values) > len(allowed)
+        or any(not isinstance(value, str) or value not in allowed for value in values)
+        or len(set(values)) != len(values)
+    ):
+        raise ValueError("Invalid inventory coverage")
+
+
+def inventory_check_data(data):
+    exact(
+        data,
+        ("schema", "report_id", "sequence", "observed_at", "gaps"),
+        ("baseline_id",),
+    )
+    inventory_gaps(data["gaps"])
+    if "baseline_id" in data:
+        identifier(data["baseline_id"])
+    elif data["gaps"] != ["packages"]:
+        raise ValueError("A completed capture requires an inventory baseline")
+    return observation_time(data)
 
 
 def report_data(data):
@@ -161,16 +226,12 @@ def report_data(data):
             "os",
             "components",
             "services",
-            *(("host",) if "host" in data else ()),
-            *(("applications",) if "applications" in data else ()),
         ),
+        ("host", "applications", "gaps"),
     )
-    if data["schema"] != TAG or type(data["sequence"]) is not int or not 1 <= data["sequence"] <= 2**63 - 1:
-        raise ValueError("Invalid version or sequence")
-    identifier(data["report_id"])
-    observed = parse_datetime(data["observed_at"])
-    if not observed or timezone.is_naive(observed) or observed > timezone.now() + timedelta(minutes=5):
-        raise ValueError("Invalid observation time")
+    if data["schema"] != TAG:
+        raise ValueError("Invalid report schema")
+    observed = observation_time(data)
     if (
         data["scope"]
         not in (
@@ -179,16 +240,27 @@ def report_data(data):
             "selected-packages",
             "configured-binaries",
             "windows-machine",
+            MACOS_SCOPE,
         )
         or type(data["complete"]) is not bool
     ):
         raise ValueError("Invalid coverage")
+    if "gaps" in data:
+        gaps = data["gaps"]
+        if data["scope"] == MACOS_SCOPE:
+            inventory_gaps(gaps, MACOS_INVENTORY_GAPS)
+            if bool(gaps) == data["complete"]:
+                raise ValueError("macOS coverage must agree with report completeness")
+        else:
+            inventory_gaps(gaps)
+            if data["scope"] != "system-packages" or "packages" in gaps:
+                raise ValueError("Invalid full inventory coverage")
     if data["scope"] in ("selected-packages", "configured-binaries") and data["complete"]:
         raise ValueError("Selected packages cannot assert completeness")
     exact(
         data["os"],
         ("id", "version", "architecture", "kernel", "reboot_hint"),
-        ("kernel_scope", "windows_update"),
+        ("kernel_scope", "windows_update", "build", "macos_updates"),
     )
     if not isinstance(data["os"].get("kernel_scope", "unknown"), str) or data["os"].get(
         "kernel_scope", "unknown"
@@ -199,6 +271,28 @@ def report_data(data):
     if data["os"]["reboot_hint"] not in ("present", "not_observed", "unknown"):
         raise ValueError("Invalid reboot hint")
     windows = data["scope"] == "windows-machine"
+    macos = data["scope"] == MACOS_SCOPE
+    if macos != (data["os"]["id"] == "macos") or ("build" in data["os"] and not macos):
+        raise ValueError("macOS OS and machine scope must agree")
+    if macos:
+        operating = data["os"]
+        text(operating.get("build"), 32, r"[0-9]{1,4}[A-Z][0-9]{1,10}[a-z]?")
+        text(operating["version"], 32, r"[0-9]+\.[0-9]+(?:\.[0-9]+)?")
+        text(operating["kernel"], 32, r"[0-9]+\.[0-9]+(?:\.[0-9]+)?")
+        if (
+            "host" in data
+            or data["services"]
+            or operating["architecture"] not in {"x86_64", "arm64"}
+            or operating.get("kernel_scope") != "host"
+            or operating["reboot_hint"] != "unknown"
+        ):
+            raise ValueError("macOS inventory only covers machine OS and installation metadata")
+    if "macos_updates" in data["os"]:
+        from .macos_updates import validate
+
+        if not macos:
+            raise ValueError("macOS update evidence requires macOS inventory")
+        validate(data["os"]["macos_updates"], data["os"], observed)
     if windows != (data["os"]["id"] == "windows"):
         raise ValueError("Windows OS and machine scope must agree")
     if windows and (
@@ -297,6 +391,7 @@ def report_data(data):
         raise ValueError("Use 1–5000 package observations")
     keys = set()
     managers = set()
+    mac_locations = set()
     for c in components:
         if not isinstance(c, dict):
             raise ValueError("Invalid component")
@@ -304,6 +399,36 @@ def report_data(data):
             validate_windows_component(c)
             if c["key"] in keys:
                 raise ValueError("Duplicate Windows registration")
+            keys.add(c["key"])
+            managers.add(c["manager"])
+            continue
+        if macos:
+            exact(c, ("key", "manager", "name", "version", "architecture"), ("homebrew",))
+            text(c["key"], 255, MACOS_COMPONENT)
+            if "homebrew" in c:
+                if (
+                    not c["key"].startswith("mac-app:brew:")
+                    or c["key"].split(":")[2] != c["name"]
+                    or not c["version"]
+                ):
+                    raise ValueError("Homebrew provenance requires the corresponding installed keg")
+                source = c["homebrew"]
+                exact(source, ("tap",), ("tap_revision",))
+                text(source["tap"], 127, HOMEBREW_TAP)
+                if "tap_revision" in source:
+                    text(source["tap_revision"], 40, r"[0-9a-f]{40}")
+            text(c["name"], 128)
+            if c["version"] != "":
+                text(c["version"], 120)
+            if c["manager"] != MACOS_MANAGER or c["architecture"] != "all" or c["key"] in keys:
+                raise ValueError("Invalid or duplicate macOS installation")
+            location = macos_bundle_location(c["key"])
+            if location is not None:
+                if location in mac_locations:
+                    raise ValueError("Duplicate macOS app location")
+                mac_locations.add(location)
+            if c["key"].startswith("mac-app:directory:") and c["version"]:
+                raise ValueError("An app directory without metadata cannot declare a version")
             keys.add(c["key"])
             managers.add(c["manager"])
             continue
@@ -361,6 +486,11 @@ def report_data(data):
             or data["os"]["kernel"] != data["os"]["version"]
         ):
             raise ValueError("Windows OS build observations must agree")
+    if macos and not any(
+        c["key"] == "mac-app:os" and c["name"] == "macOS" and c["version"] == data["os"]["version"]
+        for c in components
+    ):
+        raise ValueError("macOS snapshot requires its reported OS version")
     if len(managers) != 1:
         raise ValueError("One package database per snapshot")
     if not isinstance(data["services"], list) or len(data["services"]) > 1:

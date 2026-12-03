@@ -9,6 +9,31 @@ and original CVE evidence → saved assessment and next action**. Pages read ret
 local data. They do not fetch advisories, start scans, change mappings or create
 assessment decisions.
 
+
+## Share an inventory or review an update
+
+On a machine, choose **Download software inventory (CSV)** next to
+**Installed software**. The download covers the host's whole installation
+list (up to 5,000 rows), independently of pagination and filters. It contains
+software identities and recorded versions, with unavailable identities withheld.
+Hostnames, IP addresses, user details, installation paths and CVE findings are
+outside the export.
+
+Use **Update status** on the host's **Installed software** list to filter across
+all pages. Device results and public catalog comparisons have separate filters.
+Unknown includes software without a current, comparable update observation.
+Each installation shows an update or a release status independently of CVE
+coverage. Apple and Homebrew formula observations come from its device.
+Public GitHub releases, App Store listings and Homebrew cask catalog versions
+show a published version for that source. The public listing can match, lead,
+or lag the installed version. A newer listing directs the operator to the app
+or installation channel to verify availability. App Store comparisons use the
+US store and do not infer the device's installation channel. Rows without an
+automatic CVE check report that gap, and a review-count link is shown only when
+visible reviews exist. Distribution packages
+continue to use their existing vendor advisory evaluation and local repository
+guidance. See [release source operations](../operations/software-release-sources.md).
+
 ## Understand what is counted
 
 The installation ledger includes every retained installation in the permitted

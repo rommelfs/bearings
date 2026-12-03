@@ -5,7 +5,6 @@ empty advisory index never establishes full evaluation or a safe installation.
 """
 
 from collections import defaultdict
-from datetime import timedelta
 from urllib.parse import urlencode
 
 from django.db.models import Case, CharField, Count, F, OuterRef, Q, Subquery, Value, When, Window
@@ -14,6 +13,7 @@ from django.db.models.fields.json import KT
 from django.urls import reverse
 from django.utils import timezone
 
+from .agent_freshness import inventory_applied, recent_component, recent_device
 from .access import organizations_for, visible_findings_for
 from .models import DiscoveryMatch, DiscoveryRevision, Installation
 from .query_integrity import consistent
@@ -54,10 +54,9 @@ def inventory(user, org_ids=None):
         Q(agent_component__missing_since__isnull=False)
         | Q(agent_component__device__enabled=False)
         | Q(agent_component__device__expires_at__lte=timezone.now())
-        | Q(agent_component__observed_at__lt=timezone.now() - timedelta(hours=12))
-        | Q(agent_component__device__last_observed_at__isnull=True)
-        | Q(agent_component__device__last_observed_at__lt=timezone.now() - timedelta(hours=12))
-        | ~Q(agent_component__device__last_sequence=F("agent_component__device__applied_sequence"))
+        | (Q(agent_component__isnull=False) & ~recent_component("agent_component__"))
+        | ~recent_device("agent_component__device__")
+        | ~inventory_applied("agent_component__device__")
         | ~Q(agent_component__last_report__status="applied")
     )
     package = Q(product__identifier__startswith="pkg:deb/") | Q(product__identifier__startswith="pkg:rpm/")
@@ -81,22 +80,46 @@ def inventory(user, org_ids=None):
     )
 
 
-def accounting(qs):
-    """One disjoint category per retained installation, including invalid links."""
+def _installation_totals(qs):
+    return (
+        qs.order_by()
+        .values("asset__organization_id", "coverage_category")
+        .annotate(total=Count("pk"))
+        .values_list("asset__organization_id", "coverage_category", "total")
+    )
+
+
+def _summarize(rows):
     groups = defaultdict(dict)
-    for row in (
-        qs.order_by().values("asset__organization_id", "coverage_category").annotate(total=Count("pk"))
-    ):
-        groups[row["asset__organization_id"]][row["coverage_category"]] = row["total"]
+    for org_id, category, total in rows:
+        groups[org_id][category] = total
     return {
         org_id: {
-            "total": sum(counts.values()),
+            "total": sum(counts.get(key, 0) for key in CATEGORIES),
             "categories": [
                 {"key": key, "label": label, "count": counts.get(key, 0)} for key, label in CATEGORIES.items()
             ],
+            "unlinked": counts.get("unlinked", 0),
         }
         for org_id, counts in groups.items()
     }
+
+
+def accounting(qs):
+    """One disjoint category per retained installation, including invalid links."""
+    return _summarize(_installation_totals(qs))
+
+
+def overview_accounting(user, org_ids):
+    """Count installations and unlinked observations independently in one query."""
+    unlinked = (
+        observations(user, org_ids)
+        .order_by()
+        .values("device__organization_id")
+        .annotate(category=Value("unlinked"), total=Count("pk"))
+        .values_list("device__organization_id", "category", "total")
+    )
+    return _summarize(_installation_totals(inventory(user, org_ids)).union(unlinked, all=True))
 
 
 def url(slug, **filters):
@@ -111,6 +134,9 @@ def decorate(user, installations):
 
     safe = [i for i in installations if i.coverage_integrity and i.coverage_component_integrity]
     decorate_installations(user, safe)
+    from .software_checks import decorate as decorate_checks
+
+    decorate_checks(safe)
     scope = visible_findings_for(user).filter(
         installation_id__in=[i.pk for i in safe],
         organization_id=F("installation__asset__organization_id"),
@@ -213,20 +239,11 @@ def decorate(user, installations):
                 continue
         watch = getattr(i.product, "watch", None)
         if not watch:
-            i.coverage_reason = "No explicit automatic product mapping is configured. A product name alone cannot establish applicability."
+            i.coverage_label, i.coverage_reason = i.cve_watch_status
             continue
         i.coverage_mapping = f"{watch.vendor}/{watch.product_key}"
-        if not watch.enabled:
-            i.coverage_label, i.coverage_reason = (
-                "Automatic checks paused",
-                "The saved product watch is explicitly disabled.",
-            )
-            continue
-        if watch.requested or watch.stale or not watch.last_attempt:
-            i.coverage_label, i.coverage_reason = (
-                "Current evaluation unavailable",
-                "The product source needs a complete successful refresh or has stale/failed results.",
-            )
+        if not watch.enabled or watch.requested or watch.stale or not watch.last_attempt:
+            i.coverage_label, i.coverage_reason = i.cve_watch_status
             continue
         for match in matches[i.pk]:
             finding, record = match.finding, match.finding.record
@@ -248,6 +265,7 @@ def decorate(user, installations):
                     "label": {
                         "potential": "Affected-version rule matched; assess local applicability",
                         "unknown": "Vendor conditions unresolved",
+                        "not_affected": "Vendor rule marks this version unaffected",
                     }.get(match.result, "Recorded decision requires review")
                     if current
                     else "Historical inputs; reevaluation required",
@@ -273,6 +291,8 @@ def decorate(user, installations):
             i.coverage_label = (
                 "Affected-version rule matched — assess local applicability"
                 if any(e["result"] == "potential" for e in i.coverage_evidence)
+                else "Evaluated examples outside the affected range"
+                if all(e["result"] == "not_affected" for e in i.coverage_evidence)
                 else "Vendor conditions unresolved"
             )
             i.coverage_reason = "Inspect the sampled rules and all reviews. Unsupported conditions and unlisted advisories remain coverage gaps. Saved analyst decisions are shown separately."
@@ -312,14 +332,4 @@ def observations(user, org_ids=None):
                 output_field=DateTimeField(),
             ),
         )
-    )
-
-
-def observation_counts(user, org_ids):
-    return dict(
-        observations(user, org_ids)
-        .order_by()
-        .values("device__organization_id")
-        .annotate(total=Count("pk"))
-        .values_list("device__organization_id", "total")
     )

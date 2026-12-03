@@ -6,6 +6,7 @@ from django.utils.html import format_html
 from .access import audit
 from .models import (
     MISPInstance,
+    MISPRefresh,
     MISPServer,
     RTInstance,
     CompanyInstance,
@@ -20,6 +21,7 @@ from .models import (
     MOSPSource,
     FlowIntelInstance,
     UbuntuCVEStatus,
+    SoftwareReleaseSource,
     DistroKernelRevision,
 )
 
@@ -237,7 +239,7 @@ class MOSPAdmin(PlatformAdmin):
 
 @admin.register(FlowIntelInstance)
 class FlowIntelAdmin(PlatformAdmin):
-    list_display = ["name", "base_url", "service_org_id", "enabled"]
+    list_display = ["display_label", "name", "base_url", "service_org_id", "enabled"]
 
     def save_model(self, request, obj, form, change):
         with transaction.atomic():
@@ -382,6 +384,26 @@ class RegistrationAdmin(PlatformAdmin):
         return format_html('<a href="{}">Service mail status & local outbox →</a>', reverse("service-mail"))
 
 
+@admin.register(SoftwareReleaseSource)
+class SoftwareReleaseSourceAdmin(PlatformAdmin):
+    list_display = ["identifier", "adapter", "locator", "enabled", "version", "checked_at", "error"]
+    search_fields = ["identifier", "locator", "cve_vendor", "cve_product"]
+
+    def save_model(self, request, obj, form, change):
+        with transaction.atomic():
+            if change:
+                current = SoftwareReleaseSource.objects.select_for_update().get(pk=obj.pk)
+                fields = ["identifier", "adapter", "locator", "enabled"]
+                if any(getattr(current, field) != getattr(obj, field) for field in fields):
+                    obj.version, obj.checked_at, obj.last_attempt, obj.error = "", None, None, False
+                else:
+                    obj.version, obj.checked_at = current.version, current.checked_at
+                    obj.last_attempt, obj.error = current.last_attempt, current.error
+            obj.full_clean()
+            super().save_model(request, obj, form, change)
+            audit(request.user, None, "software_release.source_configured", obj.pk)
+
+
 @admin.register(MISPInstance)
 class MISPAdmin(PlatformAdmin):
     exclude = ["credential_ciphertext"]
@@ -413,13 +435,23 @@ class MISPAdmin(PlatformAdmin):
                     "misp_user_id",
                     "organization",
                     "server",
+                    "lookback_days",
                 }:
                     import uuid
 
                     current.generation, current.syncing_until = uuid.uuid4(), None
                     current.last_success, current.last_attempt = None, None
+                    current.cache_window_start = None
                     current.error = "Awaiting a complete refresh after source policy change"
-                    fields += ["generation", "syncing_until", "last_success", "last_attempt", "error"]
+                    fields += [
+                        "generation",
+                        "syncing_until",
+                        "last_success",
+                        "last_attempt",
+                        "cache_window_start",
+                        "error",
+                    ]
+                    MISPRefresh.objects.filter(source=current).delete()
                     current.events.update(review_digest="")
                 current.save(update_fields=fields)
             else:

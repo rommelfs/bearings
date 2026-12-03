@@ -129,7 +129,7 @@ class NativeDeploymentTests(unittest.TestCase):
                 self.assertEqual(env.read_text(), current)
                 self.assertNotEqual(args[0], "systemctl")
                 builds.append(Path(args[1]).name)
-                if builds[-1] == "build_windows_client.py":
+                if builds[-1] in {"build_windows_client.py", "stage_macos_client.py"}:
                     self.assertEqual(args[args.index("--server") + 1], "https://bearings.example.invalid")
                 target = args[-1]
                 target.mkdir()
@@ -147,16 +147,160 @@ class NativeDeploymentTests(unittest.TestCase):
                 patch.object(native, "client_compiler", return_value="/synthetic/go"),
                 patch.object(native, "run", side_effect=run),
             ):
-                native.prepare_clients(restart=False)
+                native.prepare_clients(restart=False, macos_release=root / "approved-mac-release")
 
-            self.assertEqual(builds, ["build_linux_client.py", "build_windows_client.py"])
+            self.assertEqual(
+                builds, ["build_linux_client.py", "build_windows_client.py", "stage_macos_client.py"]
+            )
             self.assertTrue(old.is_dir())
             self.assertEqual((config / "bearings-before-client-builds.env").read_text(), current)
             published = next(path for path in releases.iterdir() if path != old)
             self.assertIn(f'BEARINGS_LINUX_CLIENT_DIR="{published / "linux"}"', env.read_text())
             self.assertIn(f'BEARINGS_WINDOWS_CLIENT_DIR="{published / "windows"}"', env.read_text())
+            self.assertIn(f'BEARINGS_MACOS_CLIENT_DIR="{published / "macos"}"', env.read_text())
             self.assertIn("DJANGO_SECRET_KEY=synthetic-retained-key", env.read_text())
             self.assertEqual((published / "windows/SHA256SUMS").stat().st_mode & 0o777, 0o644)
+
+    def test_prepare_builds_unsigned_only_before_notarized_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config, releases, apps = (root / part for part in ("config", "releases", "apps"))
+            for path in (config, releases, apps):
+                path.mkdir()
+            env = root / "bearings.env"
+            env.write_text('BEARINGS_PUBLIC_URL="https://bearings.example.invalid"\n')
+            mac_key = config / "macos-release.key"
+
+            def run(args, **kwargs):
+                if args[0] == "git":
+                    return SimpleNamespace(stdout="")
+                target = Path(args[args.index("--output") + 1])
+                if "--unsigned" in args:
+                    for name in ("GOCACHE", "GOPATH"):
+                        path = Path(kwargs["env"][name])
+                        self.assertTrue(path.is_absolute())
+                        self.assertTrue(path.parent.is_dir())
+                target.mkdir()
+
+            with (
+                patch.object(native, "CONFIG", config),
+                patch.object(native, "CLIENT_RELEASES", releases),
+                patch.object(native, "APPS", apps),
+                patch.object(native, "BEARINGS_ENV", env),
+                patch.object(native, "protected_read", side_effect=Path.read_text),
+                patch.object(native, "directory"),
+                patch.object(native, "run", side_effect=run) as execute,
+                patch.object(native, "client_compiler", return_value="/go"),
+                patch.object(native, "windows_release_key", return_value=(config / "windows.key", None)),
+                patch.object(native, "client_release_key", return_value=(mac_key, None)) as key,
+            ):
+                native.prepare_clients(restart=False)
+                self.assertEqual(sum("--unsigned" in call.args[0] for call in execute.call_args_list), 1)
+                published = next(releases.iterdir()) / "macos"
+                env_key = f'BEARINGS_MACOS_CLIENT_DIR="{published}"'
+                self.assertIn(env_key, env.read_text())
+                manifest = published / "update.json"
+                manifest.write_text('{"schema":"bearings.macos-release-envelope.v2"}')
+                key.return_value = (mac_key, manifest)
+                native.prepare_clients(restart=False)
+                self.assertEqual(sum("--unsigned" in call.args[0] for call in execute.call_args_list), 1)
+                self.assertIn(env_key, env.read_text())
+
+    def test_macos_only_publication_retains_other_platform_pointers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, releases, apps = (root / part for part in ("config", "releases", "apps"))
+            for path in (config, releases, apps):
+                path.mkdir()
+            env = root / "bearings.env"
+            original = (
+                'BEARINGS_PUBLIC_URL="https://bearings.example.invalid"\n'
+                'BEARINGS_LINUX_CLIENT_DIR="/retained/linux"\n'
+                'BEARINGS_WINDOWS_CLIENT_DIR="/retained/windows"\n'
+            )
+            env.write_text(original)
+
+            def run(args, **kwargs):
+                if args[0] == "git":
+                    return SimpleNamespace(stdout="")
+                self.assertEqual(Path(args[1]).name, "build_macos_client.py")
+                self.assertIn("--unsigned", args)
+                Path(args[args.index("--output") + 1]).mkdir()
+
+            with (
+                patch.object(native, "CONFIG", config),
+                patch.object(native, "CLIENT_RELEASES", releases),
+                patch.object(native, "APPS", apps),
+                patch.object(native, "BEARINGS_ENV", env),
+                patch.object(native, "protected_read", side_effect=Path.read_text),
+                patch.object(native, "directory"),
+                patch.object(native, "run", side_effect=run) as execute,
+                patch.object(native, "client_compiler", return_value="/go"),
+                patch.object(native, "client_release_key", return_value=(config / "macos-release.key", None)),
+            ):
+                native.prepare_clients(restart=False, platform_target="macos")
+                output = next(releases.iterdir()) / "macos"
+                self.assertEqual(execute.call_count, 2)
+                self.assertIn(original, env.read_text())
+                self.assertIn(f'BEARINGS_MACOS_CLIENT_DIR="{output}"', env.read_text())
+
+    def test_automatic_macos_publication_retains_release_and_skips_current_revision(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, releases = root / "config", root / "releases"
+            config.mkdir()
+            releases.mkdir()
+            revision = "a" * 40
+            key = config / "macos-release.key"
+            for name in ("macos-signer", "macos-signer.key", "macos-signer.known_hosts", key.name):
+                (config / name).write_text("signer@mac.example.invalid")
+            env = root / "bearings.env"
+            env.write_text('BEARINGS_PUBLIC_URL="https://bearings.example.invalid"\n')
+            calls = []
+
+            def published():
+                values = native.shlex.split(env.read_text().split("BEARINGS_MACOS_CLIENT_DIR=")[1])
+                return Path(values[0])
+
+            def run(args, **kwargs):
+                calls.append(args)
+                if "fetch" in args:
+                    Path(args[args.index("--output") + 1]).mkdir()
+
+            def stage(source, output, *args):
+                self.assertTrue(source.is_dir())
+                output.mkdir()
+                (output / "update.json").write_text("synthetic")
+
+            def current_manifest(*args):
+                if "BEARINGS_MACOS_CLIENT_DIR=" not in env.read_text():
+                    return key, None
+                return key, published() / "update.json"
+
+            with (
+                patch.object(native, "CONFIG", config),
+                patch.object(native, "CLIENT_RELEASES", releases),
+                patch.object(native, "BEARINGS_ENV", env),
+                patch.object(native, "OPERATOR_LOCK", root / "lock"),
+                patch.object(native, "protected_read", side_effect=Path.read_text),
+                patch.object(native, "directory"),
+                patch.object(native, "macos_revision", return_value=revision) as version,
+                patch.object(native, "client_release_key", side_effect=current_manifest),
+                patch.object(native, "stage_macos_release", side_effect=stage),
+                patch.object(native, "run", side_effect=run) as execute,
+            ):
+                native.publish_macos()
+                active = published()
+                self.assertEqual((active / "source-revision").read_text().strip(), revision)
+                self.assertEqual(calls[-1], ["systemctl", "try-restart", "bearings-web"])
+                native.publish_macos()
+                self.assertEqual(len(calls), 2)
+                version.return_value = "b" * 40
+                execute.side_effect = subprocess.CalledProcessError(1, ["ssh"])
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native.publish_macos()
+                self.assertEqual(published(), active)
+                self.assertEqual(list(releases.iterdir()), [active.parent])
 
     def test_failed_windows_build_keeps_both_environment_paths(self):
         with tempfile.TemporaryDirectory() as temporary:

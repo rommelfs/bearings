@@ -143,7 +143,7 @@ CONNECTOR_ALLOWED_HOSTS = [
     h.strip().lower()
     for h in os.getenv(
         "CONNECTOR_ALLOWED_HOSTS",
-        "vulnerability.circl.lu,objects.monarc.lu,security-metadata.canonical.com,ubuntu.com,www.debian.org,security.access.redhat.com",
+        "vulnerability.circl.lu,objects.monarc.lu,security-metadata.canonical.com,ubuntu.com,www.debian.org,security.access.redhat.com,api.github.com,formulae.brew.sh,itunes.apple.com",
     ).split(",")
     if h.strip()
 ]
@@ -241,6 +241,7 @@ LINUX_CLIENT_DOWNLOAD_DIR = os.getenv(
     "BEARINGS_LINUX_CLIENT_DIR", str(BASE_DIR / ".local/linux-client") if DEBUG else ""
 )
 WINDOWS_CLIENT_DOWNLOAD_DIR = os.getenv("BEARINGS_WINDOWS_CLIENT_DIR", "")
+MACOS_CLIENT_DOWNLOAD_DIR = os.getenv("BEARINGS_MACOS_CLIENT_DIR", "")
 
 DISTRO_CVE_ENABLED = os.getenv("BEARINGS_DISTRO_CVE_ENABLED", "1") == "1"
 

@@ -20,15 +20,6 @@ import (
 	"time"
 )
 
-type manifestEvidence struct {
-	ProfileSHA256 string `json:"profile_sha256,omitempty"`
-	Identifier    string `json:"identifier,omitempty"`
-	Commit        string `json:"commit,omitempty"`
-	Dirty         *bool  `json:"dirty,omitempty"`
-	Method        string `json:"method"`
-	Path          string `json:"path"`
-	SHA256        string `json:"sha256"`
-}
 type applicationProbe struct {
 	Name           string   `json:"name,omitempty"`
 	Identifier     string   `json:"identifier,omitempty"`
@@ -174,11 +165,11 @@ func loadApplicationConfiguration(config string) ([]applicationProbe, error) {
 	}
 	return cfg.Applications, nil
 }
-func collectApplications(config string) []component {
+func collectApplications(config string) ([]component, bool) {
 	probes, err := applicationProbes(config)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "application probe configuration unavailable:", err, "; previous observations retained")
-		return nil
+		return nil, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -201,7 +192,7 @@ func collectApplications(config string) []component {
 		}
 		out = append(out, c)
 	}
-	return out
+	return out, len(out) == len(probes)
 }
 
 func validApplicationProbe(p applicationProbe) bool {

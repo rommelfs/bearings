@@ -11,7 +11,22 @@ from django.db import transaction, OperationalError
 from . import package_inventory
 from django.utils import timezone
 from .access import audit, require, role_for
-from .agent_protocol import public_key, package_scope, report_data, identifier
+from .agent_freshness import recent_device
+from .agent_protocol import (
+    COMPACT_SCOPES,
+    COMPLETE_SCOPES,
+    MACOS_MANAGER,
+    MACOS_SCOPE,
+    MACOS_UNRESOLVED,
+    macos_bundle_location,
+    INVENTORY_CHECK,
+    decode,
+    identifier,
+    inventory_check_data,
+    package_scope,
+    public_key,
+    report_data,
+)
 from .models import (
     AgentEnrollment,
     AgentDevice,
@@ -32,16 +47,18 @@ def administrator(user, org):
     return user.is_active and not org.merged_into_id and (user.is_superuser or role_for(user, org) == "admin")
 
 
-def current(device):
+def device_in_scope(device):
     return (
-        device.enabled
-        and device.expires_at > timezone.now()
-        and not device.organization.merged_into_id
+        not device.organization.merged_into_id
         and device.asset.organization_id == device.organization_id
         and device.asset.source_id == device.source_id
         and device.source.organization_id == device.organization_id
         and device.asset.lifecycle == "active"
     )
+
+
+def current(device):
+    return device.enabled and device.expires_at > timezone.now() and device_in_scope(device)
 
 
 @transaction.atomic
@@ -305,12 +322,13 @@ def receive(device_id, raw, signature_input, signature, request_url, content_typ
     )
     if not current(device):
         raise ValueError("Device unavailable")
-    from .agent_protocol import decode
-
     data = decode(raw)
-    observed = report_data(data)
+    check = data.get("schema") == INVENTORY_CHECK
+    if check and device.os.get("id") == "windows":
+        raise ValueError("Compact inventory checks are unavailable for this client")
+    observed = inventory_check_data(data) if check else report_data(data)
     digest = hashlib.sha256(raw).hexdigest()
-    existing = AgentReport.objects.filter(pk=data["report_id"]).first()
+    existing = AgentReport.objects.filter(pk=data["report_id"]).defer("body").first()
     if existing:
         if existing.device_id != device.pk or not hmac.compare_digest(existing.body_hash, digest):
             raise ValueError("Report identity conflict")
@@ -324,8 +342,19 @@ def receive(device_id, raw, signature_input, signature, request_url, content_typ
         raise OverflowError("Daily device admission budget exceeded")
     if device.last_received_at and timezone.now() - device.last_received_at < timedelta(seconds=10):
         raise OverflowError("Reports must be at least ten seconds apart")
-    if device.reports.filter(status="pending").count() >= 10:
+    if not check and device.reports.filter(status="pending").count() >= 10:
         raise OverflowError("Pending queue full")
+    now = timezone.now()
+    fields = ["last_sequence", "last_received_at", "daily_reports", "daily_bytes"]
+    status, error = "pending", ""
+    if check:
+        status, error = _apply_inventory_check(device, data, observed, fields)
+        if device.inventory_admitted_sequence is None:
+            device.inventory_admitted_sequence = device.last_sequence
+            fields.append("inventory_admitted_sequence")
+    else:
+        device.inventory_admitted_sequence = data["sequence"]
+        fields.append("inventory_admitted_sequence")
     row = AgentReport.objects.create(
         id=data["report_id"],
         device=device,
@@ -338,14 +367,91 @@ def receive(device_id, raw, signature_input, signature, request_url, content_typ
         request_url=request_url,
         content_type=content_type,
         public_key=device.public_key,
-        component_count=len(data["components"]) + len(data.get("applications", [])),
+        component_count=0 if check else len(data["components"]) + len(data.get("applications", [])),
+        status=status,
+        error=error,
+        processed_at=now if check else None,
     )
     device.daily_reports += 1
     device.daily_bytes += len(raw)
     device.last_sequence = data["sequence"]
-    device.last_received_at = timezone.now()
-    device.save(update_fields=["last_sequence", "last_received_at", "daily_reports", "daily_bytes"])
+    device.last_received_at = now
+    device.save(update_fields=fields)
     return row
+
+
+FULL_INVENTORY_REQUIRED = "Full inventory required"
+CAPTURE_FIELDS = ["inventory_capture_at", "inventory_capture_gaps"]
+
+
+def _apply_inventory_check(device, data, observed, fields):
+    last_capture = max(filter(None, (device.inventory_capture_at, device.last_observed_at)), default=None)
+    if last_capture and observed < last_capture:
+        return "rejected", "Observation clock moved backwards; explicit review required"
+    if "baseline_id" in data and (
+        not device.inventory_is_applied
+        or identifier(data["baseline_id"]) != device.inventory_baseline_id
+        or sorted(data["gaps"]) != sorted(device.inventory_baseline_gaps)
+    ):
+        return "rejected", FULL_INVENTORY_REQUIRED
+    device.inventory_capture_at = observed
+    device.inventory_capture_gaps = data["gaps"]
+    fields.extend(CAPTURE_FIELDS)
+    if "baseline_id" in data:
+        device.inventory_verified_at = observed
+        fields.append("inventory_verified_at")
+        if not data["gaps"]:
+            device.inventory_success_at = observed
+            fields.append("inventory_success_at")
+    return "applied", ""
+
+
+def _apply_full_inventory_metadata(device, data, row):
+    # A scoped observation can replace some component rows. It ends the previous baseline.
+    device.inventory_baseline_id = None
+    device.inventory_baseline_gaps = []
+    device.inventory_verified_at = None
+    fields = ["inventory_baseline_id", "inventory_baseline_gaps", "inventory_verified_at"]
+    if data["scope"] == MACOS_SCOPE and not data["complete"]:
+        device.inventory_capture_at = row.observed_at
+        device.inventory_capture_gaps = data.get("gaps", ["packages"])
+        fields.extend(CAPTURE_FIELDS)
+    if not data["complete"] or data["scope"] not in COMPACT_SCOPES:
+        return fields
+    inventory = {
+        key: value
+        for key, value in data.items()
+        if key not in {"schema", "report_id", "sequence", "observed_at", "gaps"}
+    }
+    if data["scope"] == MACOS_SCOPE and "macos_updates" in inventory["os"]:
+        inventory["os"] = {key: value for key, value in inventory["os"].items() if key != "macos_updates"}
+    for key in ("components", "applications"):
+        if inventory.get(key):
+            inventory[key] = sorted(inventory[key], key=lambda item: item["key"])
+        elif key == "applications":
+            inventory.pop(key, None)
+    fingerprint = hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest()
+    if fingerprint != device.inventory_fingerprint:
+        device.inventory_fingerprint = fingerprint
+        device.inventory_changed_at = row.observed_at
+        fields.extend(["inventory_fingerprint", "inventory_changed_at"])
+    if "gaps" not in data:
+        return fields
+    gaps = data["gaps"]
+    if not device.inventory_capture_at or row.observed_at >= device.inventory_capture_at:
+        device.inventory_capture_at = row.observed_at
+        device.inventory_capture_gaps = gaps
+        fields.extend(CAPTURE_FIELDS)
+    if not gaps:
+        device.inventory_success_at = row.observed_at
+        fields.append("inventory_success_at")
+    # A delayed report can retain observations without updating bound versions.
+    # Require a new full snapshot before a compact check can make them current.
+    if row.observed_at >= timezone.now() - timedelta(hours=12):
+        device.inventory_baseline_id = row.pk
+        device.inventory_baseline_gaps = gaps
+        device.inventory_verified_at = row.observed_at
+    return fields
 
 
 def receipt(row):
@@ -396,7 +502,7 @@ def process_one(device_id, report_id):
     elif row.sequence <= device.applied_sequence:
         row.status = "superseded"
         row.error = "A newer observation has already been applied"
-    elif device.last_observed_at and row.observed_at < device.last_observed_at:
+    elif device.inventory_fresh_at and row.observed_at < device.inventory_fresh_at:
         row.status = "rejected"
         row.error = "Observation clock moved backwards; explicit review required"
     else:
@@ -414,6 +520,8 @@ def process_one(device_id, report_id):
             installation_updates = []
             watched_products = set()
             seen = set()
+            mac_locations = set()
+            unresolved_locations = set()
             for value in [*data["components"], *data.get("applications", [])]:
                 c = previous.get(value["key"])
                 if c is None:
@@ -449,7 +557,7 @@ def process_one(device_id, report_id):
                         raise ValidationError(
                             "Release Windows version ownership before changing product identity"
                         )
-                if c.installation_id and value["manager"] == "win-reg":
+                if c.installation_id and value["manager"] in {"win-reg", MACOS_MANAGER}:
                     # Mapping/freshness may change without a version change.
                     watched_products.add(c.installation.product_id)
                 c.windows = value.get("windows", {})
@@ -457,7 +565,9 @@ def process_one(device_id, report_id):
                 for field in ("name", "manager", "architecture", "version"):
                     setattr(c, field, value[field])
                 c.binary = value.get("binary", {})
-                c.package_source = value.get("source", {})
+                c.package_source = (
+                    value.get("homebrew", {}) if c.manager == MACOS_MANAGER else value.get("source", {})
+                )
                 c.package_identity = package_inventory.identity(c, data["os"])
                 if (
                     c.installation_id
@@ -471,12 +581,29 @@ def process_one(device_id, report_id):
                 c.missing_since = None
                 c.last_report = row
                 seen.add(c.key)
+                if c.manager == MACOS_MANAGER and (location := macos_bundle_location(c.key)) is not None:
+                    mac_locations.add(location)
+                    if c.key.split(":")[1] in MACOS_UNRESOLVED:
+                        unresolved_locations.add(location)
                 if c.installation_id and _version_changed(c, c.installation):
                     # The report schema already validates the sole owned field (version).
                     # Ownership is checked above; no per-row FK lookup or watch update is needed.
                     c.installation.version = c.version
                     installation_updates.append(c.installation)
                     watched_products.add(c.installation.product_id)
+            uncertain = [
+                c
+                for c in previous.values()
+                if c.key.startswith("mac-app:bundle:")
+                and macos_bundle_location(c.key) in unresolved_locations
+                and c.key not in seen
+            ]
+            for c in uncertain:
+                c.package_identity = {**c.package_identity, "identity_unverified": True}
+                updates.append(c)
+                if c.installation_id:
+                    watched_products.add(c.installation.product_id)
+            uncertain_ids = {c.pk for c in uncertain}
             AgentComponent.objects.bulk_create(creates, batch_size=250)
             AgentComponent.objects.bulk_update(
                 updates,
@@ -499,6 +626,19 @@ def process_one(device_id, report_id):
             Installation.objects.bulk_update(installation_updates, ["version"], batch_size=250)
             if watched_products:
                 ProductWatch.objects.filter(product_id__in=watched_products).update(requested=True)
+            replaced_unresolved = {
+                c.pk
+                for c in previous.values()
+                if c.manager == MACOS_MANAGER
+                and c.key.split(":")[1] in MACOS_UNRESOLVED
+                and macos_bundle_location(c.key) in mac_locations
+                and c.key not in seen
+                and c.missing_since is None
+            }
+            if replaced_unresolved:
+                AgentComponent.objects.filter(pk__in=replaced_unresolved).update(
+                    missing_since=row.observed_at
+                )
             if data["complete"]:
                 manager = data["components"][0]["manager"]
                 missing = [
@@ -506,6 +646,8 @@ def process_one(device_id, report_id):
                     for c in previous.values()
                     if c.manager == manager
                     and c.key not in seen
+                    and c.pk not in uncertain_ids
+                    and c.pk not in replaced_unresolved
                     and package_scope(c.name, data["scope"])
                     and c.missing_since is None
                 ]
@@ -524,18 +666,24 @@ def process_one(device_id, report_id):
                 from .windows_updates import merge_os
 
                 device.os = merge_os(device.os, data["os"], row.observed_at)
+            elif data["os"]["id"] == "macos":
+                from .macos_updates import merge_os as merge_macos_os
+
+                device.os = merge_macos_os(device.os, data["os"])
             else:
                 device.os = data["os"]
             runtime = {s["name"]: s for s in device.services}
             for value in data["services"]:
                 runtime[value["name"]] = {**value, "observed_at": row.observed_at.isoformat()}
             device.services = list(runtime.values())
-            if data["complete"] and data["scope"] in {"system-packages", "windows-machine"}:
+            if data["complete"] and data["scope"] in COMPLETE_SCOPES:
                 device.last_complete_at = row.observed_at
             device.last_observed_at = row.observed_at
             device.applied_sequence = row.sequence
+            inventory_fields = _apply_full_inventory_metadata(device, data, row)
             device.save(
                 update_fields=[
+                    *inventory_fields,
                     "os",
                     "services",
                     "last_observed_at",
@@ -583,11 +731,11 @@ def process_pending(limit=25):
             continue
     # Backfill already received reports after upgrade, in bounded indexed batches.
     for pk in AgentDevice.objects.filter(
+        recent_device(),
         enabled=True,
         auto_software=True,
         software_sync_pending=True,
         applied_sequence__gt=0,
-        last_observed_at__gte=timezone.now() - timedelta(hours=12),
         expires_at__gt=timezone.now(),
         organization__merged_into__isnull=True,
     ).values_list("pk", flat=True)[:limit]:
@@ -651,12 +799,14 @@ def bind(actor, org, component_id, installation_id=None, create=False):
         raise ValidationError("A fresh, present observation is required")
     if component.installation_id:
         raise ValidationError("Already bound; detach explicitly before changing ownership")
+    if component.manager == MACOS_MANAGER and component.key.split(":")[1] in MACOS_UNRESOLVED:
+        raise ValidationError("Resolve the app's bundle identity before assigning version ownership")
     if create:
         if component.manager == "manifest":
             from .manifest_inventory import product_identifier
 
             identifier = product_identifier(component)
-        elif component.manager == "win-reg":
+        elif component.manager in {"win-reg", MACOS_MANAGER}:
             identifier = component.package_identity["product"]
         elif component.manager == "binary":
             identifier = (
@@ -674,7 +824,7 @@ def bind(actor, org, component_id, installation_id=None, create=False):
             asset=device.asset,
             product=product,
             version="",
-            is_operating_system=component.windows.get("kind") == "os",
+            is_operating_system=package_inventory.is_operating_system(component),
         )
     else:
         installation = (
@@ -691,8 +841,8 @@ def bind(actor, org, component_id, installation_id=None, create=False):
 
         if not compatible(installation.product, component):
             raise ValidationError("Choose the corresponding product for this application probe")
-    if component.manager == "win-reg" and installation.is_operating_system != (
-        component.windows["kind"] == "os"
+    if component.manager in {"win-reg", MACOS_MANAGER} and (
+        installation.is_operating_system != package_inventory.is_operating_system(component)
     ):
         raise ValidationError("Choose an installation with the matching operating-system classification")
     old = installation.version
@@ -716,17 +866,62 @@ def bind(actor, org, component_id, installation_id=None, create=False):
     return installation
 
 
+def _revoke_locked(device, now):
+    if device.enabled:
+        device.enabled = False
+        device.revoked_at = now
+        device.save(update_fields=["enabled", "revoked_at"])
+    AgentReport.objects.filter(device=device, status="pending").update(
+        status="rejected", error="Device revoked", processed_at=now
+    )
+
+
 @transaction.atomic
 def revoke(actor, org, device_id):
     device = AgentDevice.objects.select_for_update(of=("self",)).get(pk=device_id, organization=org)
     require(administrator(actor, org))
-    device.enabled = False
-    device.revoked_at = timezone.now()
-    device.save(update_fields=["enabled", "revoked_at"])
-    AgentReport.objects.filter(device=device, status="pending").update(
-        status="rejected", error="Device revoked", processed_at=timezone.now()
-    )
+    _revoke_locked(device, timezone.now())
     audit(actor, org, "agent.revoked", device.pk)
+
+
+@transaction.atomic
+def request_uninstall(actor, org, device_id):
+    device = (
+        AgentDevice.objects.select_related("asset", "source", "organization")
+        .select_for_update(of=("self",))
+        .get(pk=device_id, organization=org)
+    )
+    require(administrator(actor, org) and device_in_scope(device))
+    now = timezone.now()
+    if device.uninstall_acknowledged_at or device.uninstall_offer_open(now):
+        return
+    _revoke_locked(device, now)
+    device.uninstall_requested_at = now
+    device.save(update_fields=["uninstall_requested_at"])
+    audit(actor, org, "agent.uninstall_requested", device.pk)
+
+
+@transaction.atomic
+def uninstall_exchange(pk, action):
+    device = (
+        AgentDevice.objects.select_related("asset", "source", "organization")
+        .select_for_update(of=("self",))
+        .get(pk=pk)
+    )
+    require(device_in_scope(device))
+    now = timezone.now()
+    offered = device.uninstall_offer_open(now)
+    if action == "check":
+        require(offered or current(device))
+        return "uninstall" if offered else "none"
+    # A signed local removal may relinquish only its own credential, even after expiry.
+    require(action == "local" or (action == "acknowledge" and offered))
+    if not device.uninstall_acknowledged_at:
+        _revoke_locked(device, now)
+        device.uninstall_acknowledged_at = now
+        device.save(update_fields=["uninstall_acknowledged_at"])
+        audit(None, device.organization, "agent.uninstall_acknowledged", device.pk, origin=action)
+    return "uninstall"
 
 
 @transaction.atomic

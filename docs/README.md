@@ -1,18 +1,27 @@
 # Bearings documentation
 
-Reviewed 19 November 2026. Bearings is a runnable development/pilot workspace; passing local tests does not establish production acceptance. Guides describe implemented workflows; the validation record distinguishes synthetic fixtures, bundled native services and untested external deployments.
+Bearings is a runnable development/pilot workspace; passing local tests does not establish production acceptance. Guides describe implemented workflows; the validation record distinguishes synthetic fixtures, bundled native services and untested external deployments.
+
+Bearings can be self-hosted by companies of any size or operated as a shared
+service by a national CERT or CSIRT. CIRCL operates the Luxembourg reference
+deployment. The guides use its configuration and role labels where they refer
+to the reference instance or lab.
 
 ## Start here
 
-- [Ubuntu 24.04 server installation](operations/ubuntu24.md): native systemd deployment for bearings.circl.lu, separate from the lab.
+- [Bearings 0.1.0 RC 4](releases/0.1.0-rc.4.md): release changes, quick introduction, lab setup and native upgrade. Previous candidates: [RC 3](releases/0.1.0-rc.3.md), [RC 2](releases/0.1.0-rc.2.md) and [RC 1](releases/0.1.0-rc.1.md).
+- [Features and implementation](features.md): client coverage, CVE and update evidence, and entry points in the source.
+- [Deployment options and self-hosting](operations/deployment.md) · [Ubuntu 24.04 reference installation](operations/ubuntu24.md)
 - [Frequently asked questions](faq.md): access, company membership, inventory, CVEs, MISP, AIL, mail, SSO and current limits.
 - [Company first steps](user-guide/company-first-steps.md): minimal useful setup, reviewed CSV import and concrete actions.
 - [Company membership](user-guide/company-members.md): invitations, roles and reviewed organization merges.
 - [Registration](user-guide/reporting-registration.md) and [resumable company configuration](user-guide/company-configuration.md).
 - [Linux installer and roll-outs](integrations/linux-rollout.md): central downloads, clipboard/stdin registration and automation boundaries.
 - [Automatic distribution CVE discovery](integrations/distro-cves.md): supported vendor feeds, native package versions, source metadata and partial coverage.
-- [Windows inventory client](integrations/windows-agent.md): automatic authenticated OS/build and machine-installed software observations; native target acceptance pending.
-- [Linux inventory client](integrations/linux-agent.md): authenticated patch observations, explicit first-host registration and safe source ownership.
+- [Linux inventory client](integrations/linux-agent.md): OS and package observations, application probes and compact reporting.
+- [Windows inventory client](integrations/windows-agent.md): OS build, machine-wide software, Windows Update cache and scheduled reporting.
+- [macOS inventory client](integrations/macos-agent.md): OS build, apps, receipts, Homebrew tap provenance and Apple update observations.
+- [Software coverage and update filters](user-guide/software-coverage.md) · [Shared public release and CVE mappings](operations/software-release-sources.md).
 - [Current project steps and priorities](product/next-priorities.md): implemented increments and the next acceptance gates.
 
 ## Choose your workflow
@@ -21,7 +30,7 @@ Reviewed 19 November 2026. Bearings is a runnable development/pilot workspace; p
 | --- | --- |
 | Company infrastructure owner | [Infrastructure overview](user-guide/infrastructure-overview.md), [asset issues](user-guide/asset-issues.md), [risk scenarios](user-guide/risk-scenarios.md), [continuous review](user-guide/continuous-review.md) |
 | Company account and contacts | [Members](user-guide/company-members.md), [registration](user-guide/reporting-registration.md), [SSO](user-guide/company-sso.md), [infrastructure verification](user-guide/infrastructure-verification.md) |
-| CIRCL analyst | [National overview](user-guide/circl-overview.md), [Luxembourg map](user-guide/circl-map.md), [review follow-through](user-guide/review-followups.md), [notifications](user-guide/notifications.md) |
+| National CERT/CSIRT analyst | [National overview](user-guide/circl-overview.md), [Luxembourg map](user-guide/circl-map.md), [review follow-through](user-guide/review-followups.md), [notifications](user-guide/notifications.md) |
 | Personal intelligence and monitoring | [Personal MISP](user-guide/personal-misp.md), [MISP contract](integrations/misp.md), [AIL configuration/export](user-guide/company-configuration.md) |
 | Platform operator | [Administration](user-guide/platform-administration.md), [development stack](operations/development-stack.md), [deployment](operations/deployment.md), [backup/restore](operations/backup-restore.md), [SSO operation](operations/sso.md) |
 | Integrator / developer | [Architecture](architecture.md), [authorization](authorization.md), [data model](data-model.md), [NetBox](integrations/netbox.md), [Vulnerability-Lookup](integrations/vulnerability-lookup.md), [MOSP](integrations/mosp.md), [federation](integrations/federation.md) |

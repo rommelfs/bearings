@@ -1,10 +1,20 @@
 # Bearings
 
-A standalone organization inventory and evidence review portal intended for CIRCL operation. It connects inventory ownership, emergency contacts, infrastructure authority claims, and technology relevance without equating a match with compromise.
+Bearings is a self-hosted platform for infrastructure inventory, vulnerability
+review and remediation. Small and large organizations can use it internally.
+National CERTs and CSIRTs can offer it as a scoped service to their constituents,
+including to support vulnerability coordination and follow-up where these form
+part of their NIS2-related responsibilities. CIRCL operates the Luxembourg
+reference deployment.
 
-**Status: runnable development and pilot workspace, not production-ready.** No operational data is included. The existing repository is `rommelfs/bearings`; no additional repository is needed. This is a public open-source project licensed under [GNU AGPL v3.0 or later](LICENSE) (`AGPL-3.0-or-later`).
+**Current pilot release: [0.1.0 RC 4](https://github.com/rommelfs/bearings/releases/tag/v0.1.0-rc.4).** The bundled lab uses synthetic data. This is a public open-source project licensed under [GNU AGPL v3.0 or later](LICENSE) (`AGPL-3.0-or-later`).
 
-CIRCL analysts also have a **[National overview](docs/user-guide/circl-overview.md)** at `/circl/`: outstanding vulnerability reach, software-version prevalence, recorded review activity and local confidential version research before a CVE exists. It uses permitted reporting inventory; it does not claim complete national coverage or verified patch installation.
+The [national workspace](docs/user-guide/circl-overview.md) gives authorized
+analysts a cross-organization view of reported inventory, current issues and
+review activity. Companies can work within their own organization workspace.
+An instance's inventory and workflows support the operator's processes;
+compliance, regulatory reporting and national coverage require separate
+assessment.
 
 ## Documentation and project introduction
 
@@ -12,34 +22,32 @@ Start with the [documentation index](docs/README.md), [FAQ](docs/faq.md) and [cu
 
 To preview the website locally and open it in your browser: `python3 scripts/dev.py website --language de` (EN/FR/LB are also available). The preview uses HTTP on `127.0.0.1:8050`; the application keeps its separate HTTPS entrance.
 
-## Implemented
+For a self-hosted instance, start with the
+[deployment guide](docs/operations/deployment.md). For a local evaluation with
+synthetic data, follow the [quick start](docs/releases/0.1.0-rc.4.md#try-the-bundled-lab).
 
-- Machine-based infrastructure indicators: current distribution-version-match and evaluation-coverage proportions with explicit denominators, partial/unknown coverage and one highest source priority per machine. “What needs attention?” defaults to compact machine teasers; the previous grouped-action view remains selectable. Software-family cases separate proven version evidence, application applicability, vendor clarification and retained reviews; raw package/CVE counts remain technical detail. Forward-only national machine-percentage history preserves gaps.
+## Features and implementation
 
-- The technical retained-review view provides pending, unresolved, cleared and retained-all filters and distinct-identifier counts. Rows show current automatic package evidence, explicitly supported fix versions and Ubuntu Pro / ESM Apps or ESM Infra channels separately from saved analyst decisions. Host update availability and entitlement remain unverified; stale proof withholds fix advice.
+The [current release notes](docs/releases/0.1.0-rc.4.md) cover installation,
+upgrades, validation and known limits. See the [implementation guide](docs/features.md)
+for platform coverage, evidence rules and source entry points.
 
-- [Direct problem links and automatic risk scenarios](docs/user-guide/automatic-scenarios.md): server badges open exact problem sets; individual problem titles, actions and drafts link directly to their evidence. Local evidence-based scenario drafts recommend compatible public MOSP templates with prefilled justification and reviewed confirmation.
-- **Infrastructure overview** is the post-login landing page: company-scoped inventory/monitoring coverage, active CVE reviews, overdue actions, accountable servers and risk-review cues, with page auto-refresh enabled. Known product names, concrete CPE identities and supported package identities automatically enroll enabled product watches; a public vendor/product picker handles unknown mappings. [Setup and overview](docs/user-guide/infrastructure-overview.md).
+| Area | Implemented |
+| --- | --- |
+| **Linux inventory client** | Server-hosted Go client and installer, OS and dpkg/RPM inventory, configured application version probes, systemd reporting, signed client updates and removal. Compatible deployments send compact 15-minute checks when inventory is unchanged. [Install and roll out](docs/integrations/linux-rollout.md) |
+| **Windows inventory client** | Standalone x64, ARM64 and x86 EXEs, setup window, scheduled reports, OS build and machine-wide installed software, read-only Windows Update cache and restart evidence, signed client updates and removal. [Install and update](clients/windows/README.md) |
+| **macOS inventory client** | Self-contained Apple Silicon and Intel apps, launchd reporting, OS build, system-wide app bundles, installer receipts, Homebrew formulae with reported tap provenance, Apple and Homebrew update checks, signed client updates and removal. [Install and update](docs/integrations/macos-agent.md) |
+| **Infrastructure and inventory** | Machine-first attention overview, complete host software CSV export, filters for device-reported updates and public catalog versions, and tenant-scoped NetBox synchronization. A shared product catalog supports reusable release and CVE mappings. [Infrastructure overview](docs/user-guide/infrastructure-overview.md) · [Software coverage](docs/user-guide/software-coverage.md) · [NetBox](docs/integrations/netbox.md) |
+| **Vulnerability review** | Views by CVE, machine or software, with filters for CVSS, Ubuntu priority and assessment. Supported distribution, Windows, Apple and application version rules distinguish current findings, cleared versions and evidence gaps. Vendor fixes, local update availability and analyst decisions are shown as separate evidence. [Continuous review](docs/user-guide/continuous-review.md) · [Implementation and supported evidence](docs/features.md#vulnerability-and-update-evidence) |
+| **Personal MISP intelligence** | Permission-scoped event caching with a configurable time window. Retries use smaller pages and resume bounded refreshes. The interface shows the last complete window. [Personal MISP](docs/user-guide/personal-misp.md) |
+| **Remediation and coordination** | Private FlowIntel plans by CVE or machine with grouped fixes, reviewed mitigations, recipient approval and progress tracking. Scoped notifications, optional RT/RTIR and reviewed MOSP/MONARC risk scenarios. [FlowIntel](docs/user-guide/flowintel.md) · [Notifications](docs/user-guide/notifications.md) · [Risk scenarios](docs/user-guide/risk-scenarios.md) |
+| **Company and national workspaces** | Separate navigation and permissions, scoped national overview and map, registrations and membership, emergency contact checks, review reminders and optional Keycloak SSO and company federation. [National overview](docs/user-guide/circl-overview.md) · [Company guide](docs/user-guide/companies.md) · [SSO](docs/operations/sso.md) · [Federation](docs/integrations/federation.md) |
 
-- Django authentication, multi-organization memberships (administrator, editor, reader), CIRCL analyst group, and operator-controlled visibility (default deny).
-- Organization and authorized CIRCL dashboards; versioned, session-authenticated read APIs with the same isolation rules.
-- Emergency contacts, substantive review, configurable review intervals, separate reachability and emergency availability, expiring one-use verification tokens, and deduplicated review reminders in a **local file mail sink**.
-- Infrastructure declarations and operator verification, overlapping assignments, historical validity, IPv4/IPv6/range/domain matching, and private-network context isolation.
-- Durable manual inventory submissions, a labeled development adapter, multi-instance NetBox connector with explicit read-only/read-write capabilities and a write adapter with pending/failed/confirmed state and read-before-retry reconciliation. Source/object/external-ID identity is distinct from an address.
-- Complete paginated NetBox imports for devices, VMs, IPs and prefixes, periodic refresh, per-source freshness, retained missing-object review and preservation of local assessments.
-- Organization-local product selection, manual product identifiers, operating system/software installations, unknown versions, CVE retrieval for explicit review, evidence records, finding deduplication, analyst applicability overrides, workflow reasons, and audit history.
-
-- Public MOSP/MONARC CC0 risk catalogs, justified organization-local CVE-to-scenario links, pinned evidence revisions and a joined Asset → Vulnerability → Risk view. See [setup and workflow](docs/integrations/mosp.md).
-
-- Asset issue queue for CVEs, EOL, support, licenses, warranty, maintenance and exposure, with separate evidence/priority/deadlines, pinned MOSP scenario links and preserved original CVE workflows. [Lifecycle exercise](docs/user-guide/asset-issues.md).
-- Reviewed [RT/RTIR 5.x REST2 ticket adapter](docs/integrations/rt-rtir.md) alongside the existing optional bundled [FlowIntel](docs/user-guide/flowintel.md), with uncertain-write reconciliation and separate workflow feedback.
-- Bounded [Plum Island historical imports and exposure comparisons](docs/integrations/plum-island.md), current/time-valid customer scoping and review cues. Synthetic fixtures are separate from live observations; deployed-instance access remains unvalidated.
-- [CIRCL constituent campaigns and company notifications](docs/user-guide/notifications.md): filter all or several companies once, review private per-company messages, approve the campaign together and track background outcomes. Explicit contact blockers/exclusions, templates, draft subscriptions, file delivery by default, opt-in TLS SMTP, scoped inbox and acknowledgments.
-- [Read-only company-instance federation pilot](docs/integrations/federation.md): expiring explicit company grants, bounded snapshots, provenance/freshness and retained reports, separate from authoritative local inventory.
-
-- [Continuous review](docs/user-guide/continuous-review.md): scheduled explicit vendor/product CVE discovery, conservative exact/SemVer matching, retained evidence and changed-review cues; structured contact roles, accountable asset contacts, optional DPO recipients and timed reminder/management-escalation drafts; organization-local risk assessments with a documented 5×5 matrix, treatment, residual estimates, expiring acceptance and a scoped CIRCL/company risk register.
-
-**Not yet implemented:** MISP ingestion, broad version-ecosystem/backport/configuration applicability, full vulnerability alias resolution, source-specific redistribution policy evaluation, scan coordination, production bounce handling and automatic escalation delivery, resumable/delta federation, global SSO logout/MFA enforcement, production SSO acceptance, public deployment, or a production job scheduler. See [backlog](docs/backlog.md) and the [agreed next phases](docs/roadmap.md).
+**Coverage limits.** Version evidence depends on the recorded installation and
+supported vendor rules. Unknown or stale evidence remains visible; a current
+match can still require a configuration or exposure review. See
+[release validation and limits](docs/releases/0.1.0-rc.4.md#validation-and-limits)
+and the [backlog](docs/backlog.md).
 
 See [asset location, source-severity filters and linked analyst triage](docs/user-guide/asset-triage.md).
 

@@ -64,6 +64,7 @@ def owned(row, identity):
 def snapshot(device):
     components = list(
         device.components.filter(missing_since__isnull=True)
+        .exclude(package_identity__has_key="review")
         .order_by("key")
         .values(
             "key",
@@ -84,6 +85,8 @@ def snapshot(device):
     for c in components:
         c["observed_at"] = c["observed_at"].isoformat()
         c["last_report_id"] = str(c["last_report_id"])
+        if c["manager"] == "mac-app":
+            c["package_source"] = {}
     result = {
         "schema": "bearings.netbox.inventory.v1",
         "asset_id": str(device.asset_id),
@@ -95,7 +98,7 @@ def snapshot(device):
         "observed_at": device.last_observed_at.isoformat(),
         "network_observed_at": (device.network_observed_at or device.created_at).isoformat(),
         "network": device.reported_network,
-        "os": device.os,
+        "os": {key: value for key, value in device.os.items() if key != "macos_updates"},
         "services": device.services,
         "software": components,
         "software_count": len(components),

@@ -77,6 +77,21 @@ class InventoryStatusTests(Fixture):
         response = self.client.get(self.url("asset", pk=self.asset.pk))
         self.assertNotContains(response, "Latest applied Linux-client observation")
 
+    def test_last_success_and_inventory_change_are_visible_with_coverage_gaps(self):
+        AgentDevice.objects.filter(pk=self.device.pk).update(
+            inventory_capture_at=timezone.now(),
+            inventory_capture_gaps=["applications"],
+            inventory_success_at=timezone.now() - timedelta(hours=1),
+            inventory_changed_at=timezone.now() - timedelta(days=1),
+        )
+        self.login(self.reader)
+        response = self.client.get(self.url("asset", pk=self.asset.pk))
+        self.assertContains(response, "Last successful check")
+        self.assertContains(response, "Last inventory change")
+        self.assertContains(response, "Inventory check incomplete")
+        self.assertContains(response, "incomplete (applications)")
+        self.assertNotContains(response, "Reports received")
+
     def test_current_historical_pending_failed_and_inventory_only_receipts_are_distinct(self):
         self.sa.agent_export_policy = {"inventory": True, "vrf": 7}
         self.sa.save()
@@ -107,7 +122,7 @@ class InventoryStatusTests(Fixture):
         self.assertEqual(result["client"]["label"], "Client binding needs review")
         self.assertEqual(result["receipt"], {})
 
-    def test_agent_routes_use_clients_navigation_and_optional_groups_open_for_active_destination(self):
+    def test_agent_routes_use_clients_navigation_and_open_current_group(self):
         self.login(self.reader)
         response = self.client.get(reverse("agent-center", args=[self.a.slug]))
         self.assertEqual(response.context["workspace_area"], "clients")
@@ -118,12 +133,9 @@ class InventoryStatusTests(Fixture):
         self.assertTrue(clients["active"])
         self.assertEqual(clients["url"], reverse("client-platforms") + "?organization=" + self.a.slug)
         self.assertNotIn("Administration", [g["label"] for g in groups])
-        self.assertEqual(
-            [g["label"] for g in groups if not g["collapsible"]],
-            ["Overview", "Inventory", "Security", "Response"],
-        )
+        self.assertEqual([g["label"] for g in groups if g["open"]], ["Inventory"])
         self.assertNotContains(response, 'href="' + reverse("demo-explore") + '"')
         response = self.client.get(reverse("misp-connections"))
         group = next(g for g in response.context["navigation_groups"] if g["label"] == "My integrations")
-        self.assertTrue(group["active"])
+        self.assertTrue(group["open"])
         self.assertContains(response, 'class="nav-group nav-disclosure" open')
