@@ -234,7 +234,17 @@ class AutomaticPackageTests(Fixture):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.context["software_page"]), 25)
         self.assertEqual(response.context["software_page"].paginator.count, 151)
-        self.assertLess(len(queries), 25)
+        # PostgreSQL wraps the render in a timed transaction and adjusts JIT
+        # locally. Keep a separate bound on the inventory and review queries.
+        control_prefixes = (
+            "SAVEPOINT ",
+            "RELEASE SAVEPOINT ",
+            "SELECT current_setting(",
+            "SELECT set_config(",
+        )
+        data_queries = sum(not query["sql"].startswith(control_prefixes) for query in queries)
+        self.assertLess(data_queries, 25)
+        self.assertLessEqual(len(queries), 30)
         self.assertContains(response, f"?device={self.device.pk}")
         response = self.client.get(path, {"software_q": "package-0149"})
         self.assertEqual(response.context["software_page"].paginator.count, 1)
