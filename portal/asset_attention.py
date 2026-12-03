@@ -102,7 +102,7 @@ def attention_for(user, asset, device, findings, windows_update, macos_updates):
     clear = False
     progress = 0
     if linux_evaluable:
-        if result["fixed_evidence"]:
+        if result.get("fixed_evidence"):
             progress = verified_fix_progress(findings.filter(distro_match__component__device_id=device.pk))
         if (
             not (has_affected or result["assessment"] or result["saved"])

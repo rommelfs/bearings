@@ -232,7 +232,8 @@ class AutomaticPackageTests(Fixture):
         with CaptureQueriesContext(connection) as queries:
             response = self.client.get(path)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.context["software_page"]), 100)
+        self.assertEqual(len(response.context["software_page"]), 25)
+        self.assertEqual(response.context["software_page"].paginator.count, 151)
         self.assertLess(len(queries), 25)
         self.assertContains(response, f"?device={self.device.pk}")
         response = self.client.get(path, {"software_q": "package-0149"})
